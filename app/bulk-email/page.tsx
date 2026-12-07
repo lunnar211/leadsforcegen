@@ -142,14 +142,16 @@ export default function BulkEmail() {
     setPlanLoaded(true);
   }, [headers]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    (async () => { await load(); })();
+  }, [load]);
 
   async function saveSettings() {
     setSaveMsg("");
     const h = await headers();
     const payload: Record<string, unknown> = { provider: prov, senderName, senderEmail, webhookUrl };
     if (prov === "platform") { payload.senderEmail = ""; payload.replyTo = replyTo; }
-    else if (prov === "smtp") payload.host = smtp.host, payload.port = smtp.port, payload.user = smtp.user, payload.pass = smtp.pass;
+    else if (prov === "smtp") { payload.host = smtp.host; payload.port = smtp.port; payload.user = smtp.user; payload.pass = smtp.pass; }
     else payload.apiKey = apiKey;
     const r = await fetch("/api/email/settings", { method: "POST", headers: { ...h, "Content-Type": "application/json" }, body: JSON.stringify(payload) }).then((x) => x.json()).catch(() => ({}));
     setSaveMsg(r.ok ? (prov === "platform" ? "Platform sender saved. No credentials needed on your side." : "Settings saved. Your credentials are stored encrypted.") : (r.error || "Could not save settings."));

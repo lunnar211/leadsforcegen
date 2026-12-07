@@ -12,7 +12,7 @@ export default function Signup() {
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string; age?: string }>({});
   const [msg, setMsg] = useState("");
-  const [confirming, setConfirming] = useState(false);
+  const [confirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [resent, setResent] = useState("");
   const router = useRouter();

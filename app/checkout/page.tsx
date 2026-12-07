@@ -47,15 +47,17 @@ export default function Checkout() {
 
   useEffect(() => {
     let alive = true;
-    try { setBinanceReturn(new URLSearchParams(window.location.search).get("binance_return") === "1"); } catch { /* ignore */ }
-    fetch("/api/payments/methods")
-      .then((r) => r.json())
-      .then((d) => {
+    (async () => {
+      try { setBinanceReturn(new URLSearchParams(window.location.search).get("binance_return") === "1"); } catch { /* ignore */ }
+      try {
+        const d = await fetch("/api/payments/methods").then((r) => r.json());
         if (!alive) return;
         setMethods({ lemon: !!d.lemon, paddle: !!d.paddle, binance: !!d.binance, razorpay: !!d.razorpay, stripe: !!d.stripe, manual: !!d.manual, country: d.country || null });
         setRegion(d.country === "NP" ? "NP" : "INTL");
-      })
-      .catch(() => { if (alive) setMethods({ lemon: false, paddle: false, binance: false, razorpay: false, stripe: false, manual: false, country: null }); });
+      } catch {
+        if (alive) setMethods({ lemon: false, paddle: false, binance: false, razorpay: false, stripe: false, manual: false, country: null });
+      }
+    })();
     return () => { alive = false; };
   }, []);
 

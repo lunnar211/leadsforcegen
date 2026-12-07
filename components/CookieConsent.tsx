@@ -46,7 +46,7 @@ export default function CookieConsent() {
   useEffect(() => {
     // First visit: no stored choice yet, so ask. Returning visitors
     // with a stored choice see nothing until they re-open it.
-    if (readChoice() === null) setVisible(true);
+    (async () => { if (readChoice() === null) setVisible(true); })();
     const reopen = () => setVisible(true);
     window.addEventListener(REOPEN_EVENT, reopen);
     return () => window.removeEventListener(REOPEN_EVENT, reopen);

@@ -125,6 +125,50 @@ const FALLBACK_DUBAI_DENTISTS: SampleLeadRow[] = [
   },
 ];
 
+// City centres for the live-search cities, used by the SEO preview
+// tables (getPreviewLeads below). Well-known city centres; the 20 km
+// radius matches the homepage sample query.
+const CITY_CENTERS: Record<string, { lat: number; lon: number; name: string }> = {
+  dubai: { lat: 25.2048, lon: 55.2708, name: "Dubai" },
+  kathmandu: { lat: 27.7172, lon: 85.324, name: "Kathmandu" },
+  "new-york": { lat: 40.7128, lon: -74.006, name: "New York" },
+  seattle: { lat: 47.6062, lon: -122.3321, name: "Seattle" },
+  dhaka: { lat: 23.8103, lon: 90.4125, name: "Dhaka" },
+  karachi: { lat: 24.8607, lon: 67.0011, name: "Karachi" },
+};
+
+// Preview rows for one SEO city x niche page: real businesses from the
+// stored `places` table, same scoring as the homepage sample. Fails open
+// to [] — the page simply shows no preview table, never invented rows.
+// Cached for a day, same as getSampleLeads.
+export async function getPreviewLeads(
+  citySlug: string,
+  nicheCanonical: string,
+  limit = 10,
+): Promise<SampleLeadRow[]> {
+  "use cache";
+  cacheLife("days");
+
+  const center = CITY_CENTERS[citySlug];
+  if (!center) return [];
+  try {
+    const rows = await queryPlaces(
+      nicheCanonical,
+      [nicheCanonical],
+      center.lat,
+      center.lon,
+      20,
+      limit,
+    ).catch(() => []);
+    return rows
+      .map((p) => toRow(p, center.name))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
 export async function getSampleLeads(): Promise<SampleTab[]> {
   "use cache";
   cacheLife("days");

@@ -37,7 +37,9 @@ export default function ProPanel({
     }
   }, [authHeaders]);
 
-  useEffect(() => { void loadCampaigns(); }, [loadCampaigns]);
+  useEffect(() => {
+    (async () => { await loadCampaigns(); })();
+  }, [loadCampaigns]);
 
   const sentTotal = campaigns ? campaigns.reduce((s, c) => s + (c.sent || 0), 0) : 0;
 

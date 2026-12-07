@@ -9,6 +9,7 @@ import {
   formatCount,
   seoPages,
 } from "@/lib/seo-pages";
+import { getPreviewLeads, type SampleLeadRow } from "@/lib/sampleLeads";
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://leadsforcegen.vercel.app";
 
@@ -44,6 +45,12 @@ export default async function SeoLeadPage({ params }: { params: Promise<Params> 
   const url = `${SITE_URL}/leads/${city.slug}/${niche.slug}`;
   const siblings = SEO_NICHES.filter((n) => n.slug !== niche.slug).slice(0, 4);
   const otherCities = SEO_CITIES.filter((c) => c.slug !== city.slug).slice(0, 4);
+  // Real preview rows for live cities only — the page shows actual
+  // businesses instead of asking visitors to sign up blind. Fails open
+  // to no table when the database has nothing for this city/niche.
+  const preview: SampleLeadRow[] = city.live
+    ? await getPreviewLeads(city.slug, niche.canonical, 10)
+    : [];
   // Niche counts only where a bbox was actually measured — never invented.
   const nicheCount =
     city.slug === "dubai" && niche.slug === "dentists"
@@ -125,6 +132,57 @@ export default async function SeoLeadPage({ params }: { params: Promise<Params> 
           </>
         )}
       </p>
+
+      {preview.length > 0 && (
+        <section aria-label={`Sample ${niche.plural.toLowerCase()} in ${city.name}`} className="mt-8">
+          <h2 className="text-2xl font-bold tracking-tight text-fg">
+            A first look: {niche.plural} in {city.name}
+          </h2>
+          <p className="mt-2 text-sm leading-relaxed text-muted">
+            Real businesses from the live database — a 10-row preview of the {formatCount(city.dataset)}+ in {city.name}.
+            Sign in free to see the full list and export it.
+          </p>
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full min-w-[560px] border-collapse text-sm">
+              <caption className="sr-only">
+                Sample {niche.plural.toLowerCase()} in {city.name}. Real businesses from the LeadsForceGen database.
+              </caption>
+              <thead>
+                <tr className="border-b-2 border-fg text-left font-mono text-xs uppercase tracking-[0.12em] text-muted">
+                  <th scope="col" className="py-3 pr-4 font-semibold">Business</th>
+                  <th scope="col" className="py-3 pr-4 font-semibold">Published contact</th>
+                  <th scope="col" className="py-3 pr-4 font-semibold">Score</th>
+                  <th scope="col" className="py-3 font-semibold">Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                {preview.map((r) => (
+                  <tr key={`${r.name}-${r.contact}`} className="border-b border-border align-top">
+                    <td className="py-3 pr-4">
+                      <span className="block font-semibold text-fg">{r.name}</span>
+                      <span className="block text-xs text-muted">{r.meta}</span>
+                    </td>
+                    <td className="py-3 pr-4">
+                      {r.website ? (
+                        <a href={r.website} target="_blank" rel="noopener noreferrer" className="font-mono text-[13px] text-accent-text underline underline-offset-2">
+                          {r.contact}
+                        </a>
+                      ) : (
+                        <span className="font-mono text-[13px] text-fg">{r.contact}</span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4 font-mono text-[13px] font-bold text-fg">{r.score}</td>
+                    <td className="py-3 text-xs leading-relaxed text-muted">{r.source}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 text-xs text-muted">
+            Preview only — the full list, AI outreach and Excel/CSV export unlock after free sign-in. Score = published phone + email + website + source quality.
+          </p>
+        </section>
+      )}
 
       <div className="mt-6 grid gap-4 sm:grid-cols-3">
         <div className="card p-5">
