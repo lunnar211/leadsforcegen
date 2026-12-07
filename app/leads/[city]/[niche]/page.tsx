@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { connection } from "next/server";
 import {
   SEO_CITIES,
   SEO_NICHES,
@@ -40,12 +41,17 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
 }
 
 // Real preview rows for live cities only — the page shows actual
-// businesses instead of asking visitors to sign up blind. Kept behind
-// Suspense so the static shell builds with NO database access (the
-// 2026-12-07 Vercel build failed when 48 pages queried Supabase during
-// static generation); the preview streams in at request time and fails
-// open to nothing when the database has no rows for this city/niche.
+// businesses instead of asking visitors to sign up blind. `await
+// connection()` opts this Suspense child OUT of prerendering: the
+// 2026-12-07 Vercel build failed because the "use cache" preview
+// function took too long during static generation (New York's 622k-row
+// dataset), and a Suspense wrapper alone does NOT stop that — a cached
+// child still prerenders. Now the static shell builds with no database
+// access; the preview renders per request (first request populates the
+// day-long "use cache" entry) and fails open to nothing when the
+// database has no rows for this city/niche.
 async function PreviewTable({ city, niche }: { city: SeoCity; niche: SeoNiche }) {
+  await connection();
   const preview: SampleLeadRow[] = await getPreviewLeads(city.slug, niche.canonical, 10);
   if (preview.length === 0) return null;
   return (
