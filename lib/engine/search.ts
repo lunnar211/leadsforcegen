@@ -3,7 +3,6 @@ import { resolveMx } from "node:dns/promises";
 import { safeFetch } from "@/lib/safe-fetch";
 import { cacheGet, cacheSet } from "@/lib/cache";
 import { queryPlaces, KNOWN_NICHES, matchNicheByTokens, countryBoxFor } from "@/lib/engine/placesDb";
-import { discoverViaCse, type CseCandidate } from "@/lib/engine/cse";
 import { aiVerifyLeads } from "@/lib/engine/verify";
 import type { Lead } from "@/lib/types";
 
@@ -84,6 +83,35 @@ const CANONICAL_NICHE: Record<string, string> = {
   "software company": "software", "software companies": "software",
   "it company": "software", "it companies": "software", "it services": "software",
   it: "software", "tech company": "software", "tech companies": "software",
+  // Any-industry expansion (2026-12-13)
+  bakery: "bakery", bakeries: "bakery", bar: "bar", bars: "bar", pub: "bar", pubs: "bar",
+  supermarket: "supermarket", supermarkets: "supermarket", grocery: "supermarket", groceries: "supermarket",
+  "car repair": "car repair", mechanic: "car repair", mechanics: "car repair", garage: "car repair",
+  vet: "vet", vets: "vet", veterinary: "vet", florist: "florist", florists: "florist",
+  bookstore: "bookstore", bookstores: "bookstore", optician: "optician", opticians: "optician",
+  accountant: "accountant", accountants: "accountant", accounting: "accountant",
+  architect: "architect", architects: "architect", architecture: "architect",
+  construction: "construction", builder: "construction", builders: "construction", contractor: "construction", contractors: "construction",
+  manufacturer: "manufacturer", manufacturers: "manufacturer", factory: "manufacturer", factories: "manufacturer", manufacturing: "manufacturer",
+  wholesale: "wholesale", wholesaler: "wholesale", wholesalers: "wholesale", distributor: "wholesale", distributors: "wholesale",
+  logistics: "logistics", shipping: "logistics", courier: "logistics", freight: "logistics",
+  marketing: "marketing", "marketing agency": "marketing", advertising: "marketing",
+  media: "media", "event planner": "event planner", "event planners": "event planner", events: "event planner",
+  cleaning: "cleaning", "cleaning service": "cleaning", clothing: "clothing", fashion: "clothing", boutique: "clothing",
+  electronics: "electronics", furniture: "furniture", hardware: "hardware", jewelry: "jewelry", jewellery: "jewelry",
+  "pet store": "pet store", laundry: "laundry", printing: "printing", security: "security",
+  insurance: "insurance", "financial advisor": "financial advisor", mortgage: "mortgage",
+  "property management": "property management", rental: "rental", rentals: "rental", taxi: "taxi",
+  agriculture: "agriculture", farm: "agriculture", farms: "agriculture", energy: "energy", telecom: "telecom",
+  "gas station": "gas station", "shopping mall": "shopping mall", mall: "shopping mall",
+  museum: "museum", museums: "museum", cinema: "cinema", theatre: "theatre", theater: "theatre",
+  spa: "spa", spas: "spa", "mental health": "mental health", "senior care": "senior care",
+  childcare: "childcare", university: "university", universities: "university", research: "research",
+  nonprofit: "nonprofit", "non profit": "nonprofit", government: "government",
+  "sports store": "sports store", "toy store": "toy store", "office supplies": "office supplies",
+  "music store": "music store", photography: "photography", photographer: "photography",
+  catering: "catering", "food truck": "food truck", brewery: "brewery", campground: "campground",
+  marina: "marina", "golf course": "golf course", retail: "supermarket", shop: "supermarket", shops: "supermarket", store: "supermarket",
 };
 
 function levenshtein(a: string, b: string): number {
@@ -199,7 +227,7 @@ function nicheTerms(niche: string): string[] {
     bank: ["bank"],
     "real estate": ["estate", "realtor", "property"],
     "travel agency": ["travel"],
-    bakery: ["bakery"],
+    bakery: ["bakery", "baker", "bread", "pastry"],
     bar: ["bar", "pub"],
     supermarket: ["supermarket", "grocery"],
     "car repair": ["car repair", "auto repair", "garage"],
@@ -207,12 +235,20 @@ function nicheTerms(niche: string): string[] {
     florist: ["florist", "flowers"],
     bookstore: ["bookstore", "books"],
     optician: ["optician", "optometrist"],
-    accountant: ["accountant", "accounting"],
-    architect: ["architect", "architecture"],
+    accountant: ["accountant", "accounting", "tax", "audit"],
+    architect: ["architect", "architecture", "design"],
     // Software (2026-11-08): the DB name fallback ORs these tokens —
     // the full phrase "software engineers" matches 0 Dubai rows while
     // software/developer/development/engineer match 281 real firms.
     software: ["software", "developer", "development", "engineer"],
+    marketing: ["marketing", "advertising", "media", "digital"],
+    cleaning: ["cleaning", "clean", "maid"],
+    insurance: ["insurance", "insurer"],
+    "financial advisor": ["financial", "finance", "wealth", "investment"],
+    mortgage: ["mortgage", "loan", "finance"],
+    jewelry: ["jewelry", "jewellery", "gold", "diamond"],
+    photography: ["photography", "photo", "studio"],
+    furniture: ["furniture", "home", "interior"],
   };
   for (const s of synonyms[base] || synonyms[singular] || []) terms.add(s);
   return [...terms].filter(Boolean);
@@ -309,6 +345,57 @@ const NICHE_TAGS: Record<string, [string, string][]> = {
   // companies — without it the map legs fell back to a 5 km
   // phrase name-regex that matched nothing in Dubai.
   software: [["office", "it"], ["office", "software"]],
+  construction: [["office", "construction_company"], ["craft", "builder"]],
+  manufacturer: [["man_made", "works"], ["industrial", "factory"]],
+  wholesale: [["shop", "wholesale"], ["office", "logistics"]],
+  logistics: [["office", "logistics"], ["amenity", "post_office"]],
+  marketing: [["office", "advertising_agency"], ["office", "marketing"]],
+  media: [["office", "newspaper"], ["office", "media"]],
+  "event planner": [["office", "event_management"], ["amenity", "events_venue"]],
+  cleaning: [["shop", "laundry"], ["office", "cleaning"]],
+  clothing: [["shop", "clothes"], ["shop", "fashion"]],
+  electronics: [["shop", "electronics"], ["shop", "computer"], ["shop", "mobile_phone"]],
+  furniture: [["shop", "furniture"]],
+  hardware: [["shop", "hardware"], ["shop", "doityourself"]],
+  jewelry: [["shop", "jewelry"]],
+  "pet store": [["shop", "pet"]],
+  laundry: [["shop", "laundry"], ["shop", "dry_cleaning"]],
+  printing: [["shop", "copyshop"], ["craft", "printer"]],
+  security: [["office", "security"]],
+  insurance: [["office", "insurance"]],
+  "financial advisor": [["office", "financial"], ["office", "financial_advisor"]],
+  mortgage: [["office", "financial"], ["office", "mortgage"]],
+  "property management": [["office", "estate_agent"], ["office", "property_management"]],
+  rental: [["shop", "rental"], ["amenity", "car_rental"]],
+  taxi: [["amenity", "taxi"]],
+  agriculture: [["landuse", "farmland"], ["office", "agricultural"]],
+  energy: [["office", "energy_supplier"], ["power", "plant"]],
+  telecom: [["office", "telecommunication"], ["shop", "telecommunication"]],
+  "gas station": [["amenity", "fuel"], ["amenity", "charging_station"]],
+  "shopping mall": [["shop", "mall"], ["shop", "department_store"]],
+  museum: [["tourism", "museum"], ["tourism", "gallery"]],
+  cinema: [["amenity", "cinema"]],
+  theatre: [["amenity", "theatre"], ["amenity", "arts_centre"]],
+  spa: [["leisure", "spa"], ["shop", "massage"]],
+  "mental health": [["healthcare", "psychotherapist"], ["healthcare", "psychologist"]],
+  "senior care": [["amenity", "nursing_home"], ["social_facility", "nursing_home"]],
+  childcare: [["amenity", "kindergarten"], ["amenity", "childcare"]],
+  university: [["amenity", "university"], ["amenity", "college"]],
+  research: [["office", "research"], ["amenity", "research_institute"]],
+  nonprofit: [["office", "ngo"], ["office", "association"]],
+  government: [["office", "government"], ["amenity", "townhall"]],
+  "sports store": [["shop", "sports"]],
+  "toy store": [["shop", "toys"]],
+  "office supplies": [["shop", "stationery"], ["shop", "office_supplies"]],
+  "music store": [["shop", "musical_instrument"], ["shop", "music"]],
+  photography: [["shop", "photo"], ["craft", "photographer"]],
+  catering: [["amenity", "restaurant"], ["office", "catering"]],
+  "food truck": [["amenity", "fast_food"]],
+  brewery: [["craft", "brewery"], ["industrial", "brewery"]],
+  campground: [["tourism", "camp_site"], ["tourism", "caravan_site"]],
+  marina: [["leisure", "marina"]],
+  "golf course": [["leisure", "golf_course"]],
+  "home service": [["craft", "plumber"], ["craft", "electrician"], ["craft", "carpenter"]],
 };
 
 async function overpass(lat: number, lon: number, niche: string, terms: string[]): Promise<OsmElement[]> {
@@ -847,7 +934,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
     countryWide = Boolean(countryBox && dbPlaces.length > 0);
     let elements: OsmElement[] = [];
     let mapLeg = "none";
-    let cseRows: CseCandidate[] = [];
+    const cseRows: never[] = [];
     // WALL-CLOCK MAP GATE (2026-10-25): a 15s map race starting after
     // 38s of function time leaves no room for route work — skip it and
     // serve DB-only results (or the honest-empty path) instead of
@@ -886,12 +973,8 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       const mapCap = new Promise<{ els: OsmElement[]; leg: string }>((r) =>
         setTimeout(() => r({ els: [], leg: "timeout" }), 15000),
       );
-      const [mapWon, cseWon] = await Promise.all([
-        Promise.race([mapChain, mapCap]),
-        discoverViaCse(niche, location, limit).catch(() => []),
-      ]);
+      const mapWon = await Promise.race([mapChain, mapCap]);
       elements = mapWon.els;
-      cseRows = cseWon;
       mapLeg = mapWon.leg;
       tlog("map", `leg=${mapLeg} els=${elements.length} cse=${cseRows.length}`);
     }
@@ -978,34 +1061,9 @@ export async function searchEverywhere(niche: string, location: string, limit: n
           socialsSeed: p.socials || [],
           sourceUrl: p.website
             ? (p.website.startsWith("http") ? p.website : `https://${p.website}`)
-            : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${p.name} ${p.locality || location}`)}`,
+            : `https://www.openstreetmap.org/search?query=${encodeURIComponent(`${p.name} ${p.locality || location}`)}`,
           sourceName: "Overture Maps",
           confidence: p.confidence,
-        });
-      }
-    }
-
-    // Discovery booster (env-gated): Google Programmable Search with
-    // operator queries finds businesses the map databases miss. These
-    // arrive with only a name + website — enrichment below reads their
-    // own pages and verifies contacts exactly like every other source,
-    // so a CSE candidate with no reachable site simply scores low.
-    {
-      const seenNames = new Set(candidates.map((c) => c.name.toLowerCase().replace(/[^a-z0-9]/g, "")));
-      for (const r of cseRows) {
-        const key = r.name.toLowerCase().replace(/[^a-z0-9]/g, "");
-        const dom = domainOf(r.website);
-        if (!key || seenNames.has(key) || (dom && seenDomains.has(dom))) continue;
-        seenNames.add(key);
-        if (dom) seenDomains.add(dom);
-        candidates.push({
-          el: { id: 0, type: "cse" },
-          name: r.name,
-          website: r.website,
-          precise: false,
-          distKm: 999,
-          sourceUrl: r.sourceUrl,
-          sourceName: "Google Programmable Search",
         });
       }
     }
@@ -1226,6 +1284,13 @@ export async function searchEverywhere(niche: string, location: string, limit: n
         hours: c.hours,
         sourceUrl: c.sourceUrl || `https://www.openstreetmap.org/${c.el.type}/${c.el.id}`,
         sourceName: c.sourceName || "OpenStreetMap",
+        qualityFlags: [
+          ...(email ? [] : ["no-published-email"]),
+          ...(phone ? [] : ["no-published-phone"]),
+          ...(c.website ? [] : ["no-website"]),
+          ...(c.confidence !== undefined && c.confidence < 0.5 ? ["low-listing-confidence"] : []),
+          ...(e.structured ? ["structured-contact"] : []),
+        ],
       });
       if (!(c.precise && (c.sourceName || "OpenStreetMap").startsWith("OpenStreetMap"))) allMapPrecise = false;
       if (email) pendingMx.push({ idx: leads.length - 1, email });
@@ -1250,6 +1315,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
         if (!ok) return;
         const lead = leads[batch[j].idx];
         lead.score = Math.min(100, (lead.score || 0) + 5);
+        lead.qualityFlags = [...(lead.qualityFlags || []), "email-mx-verified"];
         lead.description = lead.description.replace(
           " — verify before outreach.",
           "; email domain verified (accepts mail) — verify before outreach.",
@@ -1282,7 +1348,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       // entirely. This is the saturated dense-city case.
       const budgetLeft = 30_000 - (Date.now() - startedAt);
       const v =
-        (elements.length || cseRows.length) && !allMapPrecise
+        (elements.length) && !allMapPrecise
           ? budgetLeft > 2000
             ? await Promise.race([
                 aiVerifyLeads(leads, niche, location),

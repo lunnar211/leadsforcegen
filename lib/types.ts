@@ -18,6 +18,7 @@ export type Lead = {
   // platforms themselves.
   socials?: string[];
   hours?: string;
+  qualityFlags?: string[];
 };
 
 export type Plan = "free" | "pro";

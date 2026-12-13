@@ -40,16 +40,16 @@ export type PlaceRow = {
 // Canonical niche -> Overture basic_category values.
 const CATEGORY_MAP: Record<string, string[]> = {
   dentist: ["dental_clinic", "dentist"],
-  restaurant: ["restaurant", "fast_food_restaurant", "food_truck", "pizza_restaurant", "seafood_restaurant", "steak_house"],
-  cafe: ["cafe", "coffee_shop", "tea_house", "bakery"],
-  hotel: ["hotel", "hostel", "motel", "bed_and_breakfast", "guest_house", "apartment_hotel"],
-  pharmacy: ["pharmacy"],
-  clinic: ["medical_clinic", "clinic", "hospital", "doctors_office"],
-  gym: ["gym", "fitness_center", "sports_club"],
-  salon: ["hair_salon", "beauty_salon", "barber_shop", "nail_salon", "spa"],
+  restaurant: ["restaurant", "fast_food_restaurant", "casual_eatery", "food_truck_stand", "food_service"],
+  cafe: ["cafe", "coffee_shop", "non_alcoholic_beverage_venue", "smoothie_juice_bar"],
+  hotel: ["hotel", "lodging", "bed_and_breakfast", "resort", "inn", "private_lodging"],
+  pharmacy: ["pharmacy_and_drug_store"],
+  clinic: ["primary_care_or_general_clinic", "hospital", "health_care", "medical_service", "outpatient_care_facility", "specialized_health_care", "walk_in_clinic"],
+  gym: ["gym", "fitness_studio", "sport_or_fitness_facility", "sport_or_recreation_club"],
+  salon: ["personal_or_beauty_service", "wellness_service", "personal_care_and_beauty_store"],
   plumber: ["plumber"],
   electrician: ["electrician"],
-  lawyer: ["lawyer", "legal_services"],
+  lawyer: ["attorney_or_law_firm", "legal_service"],
   // Education & everyday services — category strings measured from the
   // loaded dataset itself (253 distinct categories, 2026-10-23).
   school: ["specialty_school", "high_school", "preschool", "elementary_school", "middle_school", "college_university", "educational_service", "education", "tutoring_service"],
@@ -57,7 +57,7 @@ const CATEGORY_MAP: Record<string, string[]> = {
   training: ["educational_service", "education", "specialty_school"],
   "real estate": ["real_estate_service"],
   bank: ["bank_or_credit_union"],
-  "car dealer": ["auto_dealer", "automotive_service"],
+  "car dealer": ["auto_dealer", "vehicle_dealer"],
   "travel agency": ["travel_service"],
   // Software / IT (2026-11-08): "software engineers" in Dubai returned
   // empty even though Dubai holds hundreds of software firms — no
@@ -66,6 +66,72 @@ const CATEGORY_MAP: Record<string, string[]> = {
   // `software*` Overture category at all, so real software firms sit
   // scattered across these broad buckets — see BROAD_CATEGORY_NICHES
   // below, which pairs the category match with a name-term filter.
+  // Any-industry expansion (2026-12-13): categories measured from the
+  // stored Overture extracts themselves (277 distinct basic_category
+  // values across AE/NP/London/Tokyo files), so every value below is
+  // a real stored category, not a guessed taxonomy string. Broad
+  // buckets pair with name terms via BROAD_CATEGORY_NICHES.
+  bakery: ["food_and_beverage_store"],
+  bar: ["bar", "lounge", "nightlife_venue", "dance_club", "brewery"],
+  supermarket: ["convenience_store", "food_and_beverage_store", "discount_store", "superstore", "department_store"],
+  "car repair": ["automotive_service", "vehicle_service"],
+  vet: ["animal_or_pet_service", "animal_and_pet_store"],
+  florist: ["flowers_and_gifts_store"],
+  bookstore: ["books_music_and_video_store"],
+  optician: ["vision_or_eye_care_clinic"],
+  accountant: ["financial_service", "professional_service"],
+  architect: ["design_service", "building_or_construction_service"],
+  construction: ["building_or_construction_service"],
+  manufacturer: ["manufacturer", "b2b_industrial_and_machine_service", "industrial_facility_or_service"],
+  wholesale: ["wholesaler", "supplier_or_distributor", "warehouse_club_store"],
+  logistics: ["shipping_or_delivery_service", "b2b_transportation_and_storage_service", "storage_facility"],
+  marketing: ["media_service", "design_service", "professional_service"],
+  media: ["media_service", "radio_station", "television_station"],
+  "event planner": ["event_or_party_service", "event_venue"],
+  cleaning: ["home_service"],
+  "home service": ["home_service"],
+  clothing: ["fashion_and_apparel_store"],
+  electronics: ["electronics_store"],
+  furniture: ["hardware_home_and_garden_store"],
+  hardware: ["hardware_home_and_garden_store"],
+  jewelry: ["specialty_store", "flowers_and_gifts_store"],
+  "pet store": ["animal_and_pet_store", "animal_or_pet_service"],
+  laundry: ["laundry_service"],
+  printing: ["printing_service"],
+  security: ["security_service"],
+  insurance: ["financial_service"],
+  "financial advisor": ["financial_service"],
+  mortgage: ["financial_service", "real_estate_service"],
+  "property management": ["housing_or_property_service", "real_estate_service", "rental_service"],
+  rental: ["rental_service", "recreational_equipment_rental"],
+  taxi: ["taxi_or_ride_share_service"],
+  agriculture: ["agricultural_service", "farm"],
+  energy: ["b2b_energy_and_utility_service", "electric_utility_provider", "public_utility"],
+  telecom: ["telecommunications_service"],
+  "gas station": ["gas_station", "fueling_station", "ev_charging_station"],
+  "shopping mall": ["shopping_mall", "shopping"],
+  museum: ["museum", "art_gallery", "cultural_center"],
+  cinema: ["movie_theater"],
+  theatre: ["theatre_venue", "performing_arts_venue", "music_venue"],
+  spa: ["wellness_service", "personal_or_beauty_service"],
+  "mental health": ["behavioral_or_mental_health_clinic"],
+  "senior care": ["senior_living_facility", "family_service"],
+  childcare: ["preschool", "family_service"],
+  university: ["college_university"],
+  research: ["research_institute", "b2b_science_and_technology_service"],
+  nonprofit: ["civic_organization", "social_or_community_service", "community_center"],
+  government: ["government_office", "government_department"],
+  "sports store": ["sporting_goods_store"],
+  "toy store": ["toys_and_games_store"],
+  "office supplies": ["office_supply_store"],
+  "music store": ["musical_instrument_and_pro_audio_store"],
+  photography: ["media_service", "design_service"],
+  catering: ["food_service", "event_or_party_service"],
+  "food truck": ["food_truck_stand"],
+  brewery: ["brewery", "distillery", "winery"],
+  campground: ["campground", "rv_park"],
+  marina: ["marina"],
+  "golf course": ["golf_course", "country_club"],
   software: ["technical_service", "b2b_science_and_technology_service", "design_service", "professional_service", "corporate_or_business_office"],
 };
 
@@ -74,7 +140,7 @@ const CATEGORY_MAP: Record<string, string[]> = {
 // category match would return the wrong trade. For these, queryOne
 // pairs the category match with the name-term filter so a returned
 // row is both in a plausible bucket AND named like the trade.
-const BROAD_CATEGORY_NICHES = new Set(["software"]);
+const BROAD_CATEGORY_NICHES = new Set(["software", "bakery", "accountant", "architect", "marketing", "cleaning", "insurance", "financial advisor", "mortgage", "jewelry", "photography", "furniture"]);
 
 // COUNTRY SEARCH (2026-11-08): a whole country has no usable center
 // point — Nominatim puts the UAE at (24.0, 54.0), which is desert, so
@@ -100,6 +166,10 @@ export const COUNTRY_BOXES: Record<string, CountryBox> = {
   PK: { minLat: 23.7, maxLat: 37.1, minLon: 60.9, maxLon: 75.5 },
   BD: { minLat: 20.7, maxLat: 26.6, minLon: 88.0, maxLon: 92.7 },
   GB: { minLat: 49.9, maxLat: 58.7, minLon: -8.6, maxLon: 1.8 },
+  // CA: Toronto pack lives in the packs project; box is Canada-wide
+  // so a Canada search returns the stored Toronto rows, labelled
+  // country-wide in the UI note.
+  CA: { minLat: 41.7, maxLat: 83.1, minLon: -141.0, maxLon: -52.6 },
 };
 
 // Location text -> country code, used when Nominatim gives no
@@ -121,6 +191,7 @@ const COUNTRY_ALIASES: Record<string, string> = {
   nepal: "NP",
   pakistan: "PK",
   bangladesh: "BD",
+  canada: "CA",
 };
 
 /** Resolve a country-level location to its stored-coverage box, or

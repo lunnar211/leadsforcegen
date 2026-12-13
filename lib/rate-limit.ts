@@ -84,9 +84,6 @@ export async function rateLimit(key: string, limit: number, windowMs: number): P
 }
 
 export function clientIp(req: Request): string {
-  return (
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
-    "unknown"
-  );
+  const xff = req.headers.get("x-forwarded-for")?.split(",").map((x) => x.trim()).filter(Boolean) || [];
+  return req.headers.get("x-real-ip")?.trim() || xff[xff.length - 1] || "unknown";
 }

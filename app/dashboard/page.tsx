@@ -686,6 +686,9 @@ export default function Dashboard() {
                           Source: <a className="text-accent-text underline break-all" href={l.sourceUrl} target="_blank" rel="noreferrer">{l.sourceName || "public source"}</a>
                         </p>
                       )}
+                      {l.qualityFlags && l.qualityFlags.length > 0 && (
+                        <p className="mt-2 flex flex-wrap gap-1">{l.qualityFlags.map((f) => (<span key={f} className="rounded-full border border-line px-2 py-0.5 text-[11px] text-muted">{f.replace(/-/g, " ")}</span>))}</p>
+                      )}
                       <button onClick={() => genOutreach(l)} className="btn-ghost mt-3 text-sm"><MailIcon /> AI outreach</button>
                     </article>
                   ))}
