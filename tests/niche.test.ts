@@ -62,12 +62,36 @@ describe("misspellings and plain-words trades", () => {
 });
 
 describe("unknown trades pass through, never a wrong category", () => {
-  for (const q of ["astrology", "tattoo studio", "drone rental xyz"]) {
+  for (const q of ["candle maker", "underwater basket weaving xyz", "drone rental xyz"]) {
     it(`"${q}" stays unmapped`, () => {
       const got = normalizeNiche(q);
       assert.ok(got === q || got.length > 0);
       assert.notEqual(got, "supermarket");
       assert.notEqual(got, "business");
     });
+  }
+});
+
+describe("worldwide occupation taxonomy (2026-12-16)", () => {
+  const cases: [string, string][] = [
+    ["carpenters", "carpenter"],
+    ["shoe repair shop", "cobbler"],
+    ["basket makers", "basket maker"],
+    ["chiropractors", "chiropractor"],
+    ["tyre shops", "tyre shop"],
+    ["funeral homes", "funeral home"],
+    ["drone pilots", "drone services"],
+    ["wedding photographers", "wedding photographer"],
+    ["tattoo studio", "tattoo studio"],
+    ["astrology", "astrologer"],
+    ["translators", "translator"],
+    ["welders", "welder"],
+    ["poultry farms", "poultry farm"],
+    ["solar installers", "solar installer"],
+    ["pet groomers", "pet groomer"],
+    ["find me locksmiths near me", "locksmith"],
+  ];
+  for (const [q, want] of cases) {
+    it(`"${q}" -> ${want}`, () => assert.equal(normalizeNiche(q), want));
   }
 });

@@ -1,12 +1,13 @@
 // Industry phrase resolution (pure, unit-tested in tests/niche.test.ts).
 // Extracted from search.ts 2026-12-16 so broad-query mapping can be
 // tested without the server-only engine imports.
+import { TAXONOMY_ALIASES } from "./taxonomy.ts";
 
 // Users misspell industries constantly ("Dantist", "Resturant") — and a
 // map search with the wrong spelling finds nothing. Normalize common
 // niches (and near-miss spellings, via edit distance) to a canonical term
 // before building the map query. Unknown niches pass through unchanged.
-export const CANONICAL_NICHE: Record<string, string> = {
+const BASE_CANONICAL_NICHE: Record<string, string> = {
   dentist: "dentist", dentists: "dentist", dantist: "dentist", dental: "dentist",
   restaurant: "restaurant", restaurants: "restaurant", resturant: "restaurant", restraunt: "restaurant",
   cafe: "cafe", cafes: "cafe", coffee: "cafe",
@@ -103,6 +104,16 @@ export const CANONICAL_NICHE: Record<string, string> = {
   "fix phones": "electronics", "fix phone": "electronics",
 };
 
+// Merged vocabulary: base map + 332-entry worldwide occupation taxonomy
+// (taxonomy.ts). Taxonomy wins conflicts because it is more specific
+// ("chiropractor" -> chiropractor, not generic clinic; "fast food" ->
+// fast food, not generic restaurant). Occupations in neither map pass
+// through unchanged and are searched by the free-text OSM fallback.
+export const CANONICAL_NICHE: Record<string, string> = {
+  ...BASE_CANONICAL_NICHE,
+  ...TAXONOMY_ALIASES,
+};
+
 function levenshtein(a: string, b: string): number {
   const row = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
@@ -129,6 +140,10 @@ export function normalizeNiche(raw: string): string {
     .trim();
   if (!base) return base;
   if (CANONICAL_NICHE[base]) return CANONICAL_NICHE[base];
+  // Plural of a known phrase: "tyre shops" -> "tyre shop",
+  // "drone pilots" -> "drone pilot" (alias of drone services).
+  const singularBase = base.replace(/(ies)$/, "y").replace(/([^s])s$/, "$1");
+  if (singularBase !== base && CANONICAL_NICHE[singularBase]) return CANONICAL_NICHE[singularBase];
   // Longest canonical phrase contained in the query wins:
   // "digital marketing agency" -> marketing, "car repair shop" ->
   // car repair, "real estate agents in dubai" -> real estate.
@@ -141,7 +156,8 @@ export function normalizeNiche(raw: string): string {
   let phraseAt = Infinity;
   for (const key of Object.keys(CANONICAL_NICHE)) {
     if (key.length < 4 || GENERIC_KEYS.has(key)) continue;
-    const re = new RegExp(`(^|[^a-z0-9])(${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})([^a-z0-9]|$)`);
+    if (!base.includes(key)) continue; // cheap pre-filter over 1,600+ keys
+    const re = new RegExp(`(^|[^a-z0-9])(${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(e?s)?([^a-z0-9]|$)`);
     const m = re.exec(base);
     if (!m) continue;
     const at = m.index + m[1].length;

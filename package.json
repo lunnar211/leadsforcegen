@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test tests/ai-providers.test.ts tests/niche.test.ts"
+    "test": "node --test tests/ai-providers.test.ts tests/niche.test.ts tests/taxonomy.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",

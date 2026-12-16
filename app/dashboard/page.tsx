@@ -493,11 +493,11 @@ export default function Dashboard() {
             <div>
               <label className="label" htmlFor="f-industry">What are you looking for?</label>
               <input
-                id="f-industry" className="input" placeholder="Any industry — e.g. dentists, textile factories, businesses" value={form.industry} onChange={set("industry")}
+                id="f-industry" className="input" placeholder="Any occupation / industry — e.g. dentists, carpenters, textile factories, businesses" value={form.industry} onChange={set("industry")}
                 autoComplete="off" aria-invalid={Boolean(fieldErrors.industry)}
                 aria-describedby={fieldErrors.industry ? "f-industry-error" : undefined}
               />
-              <p className="mt-1 text-xs text-muted">Any industry in plain words, any country — dentists, software companies, textile factories, or just &ldquo;businesses&rdquo; for all types.</p>
+              <p className="mt-1 text-xs text-muted">Any occupation or industry in plain words, any country in the world — dentists, carpenters, welders, software companies, textile factories, or just &ldquo;businesses&rdquo; for all types.</p>
               {fieldErrors.industry && <p className="field-error" id="f-industry-error" role="alert">{fieldErrors.industry}</p>}
             </div>
             <div>

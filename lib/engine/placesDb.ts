@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { serviceClient, supabaseFetch } from "@/lib/quota";
+import { TAXONOMY, TAXONOMY_BY_NAME } from "@/lib/engine/taxonomy";
 
 // Second stored-data window (2026-10-25, owner decision: free only).
 // The main free project is nearly full, so city packs live in a second
@@ -38,7 +39,7 @@ export type PlaceRow = {
 };
 
 // Canonical niche -> Overture basic_category values.
-const CATEGORY_MAP: Record<string, string[]> = {
+const BASE_CATEGORY_MAP: Record<string, string[]> = {
   dentist: ["dental_clinic", "dentist"],
   restaurant: ["restaurant", "fast_food_restaurant", "casual_eatery", "food_truck_stand", "food_service"],
   cafe: ["cafe", "coffee_shop", "non_alcoholic_beverage_venue", "smoothie_juice_bar"],
@@ -153,7 +154,15 @@ const CATEGORY_MAP: Record<string, string[]> = {
 // category match would return the wrong trade. For these, queryOne
 // pairs the category match with the name-term filter so a returned
 // row is both in a plausible bucket AND named like the trade.
-const BROAD_CATEGORY_NICHES = new Set(["software", "bakery", "accountant", "architect", "marketing", "cleaning", "insurance", "financial advisor", "mortgage", "jewelry", "photography", "furniture", "textile", "pharmaceutical", "packaging", "chemical", "steel", "manufacturer"]);
+// Merged with the worldwide occupation taxonomy (taxonomy.ts): every
+// taxonomy niche gets its broad Overture buckets so the stored DB can
+// answer it in covered cities; existing precise mappings win.
+const CATEGORY_MAP: Record<string, string[]> = { ...BASE_CATEGORY_MAP };
+for (const t of TAXONOMY) {
+  if (!CATEGORY_MAP[t.name] && t.categories.length) CATEGORY_MAP[t.name] = t.categories;
+}
+
+const BROAD_CATEGORY_NICHES = new Set(["software", "bakery", "accountant", "architect", "marketing", "cleaning", "insurance", "financial advisor", "mortgage", "jewelry", "photography", "furniture", "textile", "pharmaceutical", "packaging", "chemical", "steel", "manufacturer", ...TAXONOMY.map((t) => t.name)]);
 
 // COUNTRY SEARCH (2026-11-08): a whole country has no usable center
 // point — Nominatim puts the UAE at (24.0, 54.0), which is desert, so
@@ -231,16 +240,34 @@ export const KNOWN_NICHES = Object.keys(CATEGORY_MAP);
  * "care" or "carrefour". Returns the best-scoring canonical niche, or
  * null when no token matches anything.
  */
+const GENERIC_MATCH_TOKENS = new Set([
+  "maker", "shop", "store", "centre", "center", "studio", "agency",
+  "dealer", "supplier", "service", "company", "business", "industry",
+  "factory", "centre", "specialist", "expert", "professional",
+]);
+
 export function matchNicheByTokens(tokens: string[]): string | null {
+  // Generic tokens alone ("candle maker" -> maker) must not force a
+  // wrong category; those occupations go to the free-text OSM leg.
+  const meaningful = tokens.filter((t) => !GENERIC_MATCH_TOKENS.has(t));
+  if (!meaningful.length) return null;
   let best: string | null = null;
   let bestScore = 0;
   for (const [key, cats] of Object.entries(CATEGORY_MAP)) {
-    const vocab = new Set<string>();
-    for (const part of [key, ...cats]) {
-      for (const t of part.split(/[^a-z0-9]+/)) if (t) vocab.add(t);
+    const entry = TAXONOMY_BY_NAME.get(key);
+    const nameVocab = new Set<string>();
+    for (const part of [key, ...(entry?.aliases ?? []), ...(entry?.terms ?? [])]) {
+      for (const t of part.split(/[^a-z0-9]+/)) if (t) nameVocab.add(t);
+    }
+    const catVocab = new Set<string>();
+    for (const part of cats) {
+      for (const t of part.split(/[^a-z0-9]+/)) if (t) catVocab.add(t);
     }
     let score = 0;
-    for (const tok of tokens) if (vocab.has(tok)) score++;
+    for (const tok of meaningful) {
+      if (nameVocab.has(tok)) score += 2;
+      else if (catVocab.has(tok)) score += 1;
+    }
     if (score > bestScore) { bestScore = score; best = key; }
   }
   return bestScore > 0 ? best : null;

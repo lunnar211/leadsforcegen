@@ -5,6 +5,12 @@ import { cacheGet, cacheSet } from "@/lib/cache";
 import { queryPlaces, KNOWN_NICHES, matchNicheByTokens, countryBoxFor } from "@/lib/engine/placesDb";
 import { aiVerifyLeads } from "@/lib/engine/verify";
 import { normalizeNiche } from "@/lib/engine/niche";
+import {
+  TAXONOMY,
+  taxonomyTerms,
+  osmClausesForNiche,
+  BUSINESS_TAG_KEYS,
+} from "@/lib/engine/taxonomy";
 
 export { normalizeNiche };
 import type { Lead } from "@/lib/types";
@@ -171,7 +177,11 @@ function nicheTerms(niche: string): string[] {
     business: ["business", "shop", "store", "office", "company"],
   };
   for (const s of synonyms[base] || synonyms[singular] || []) terms.add(s);
-  return [...terms].filter(Boolean);
+  // Worldwide taxonomy: distinctive occupation terms first so the
+  // stored-DB name filter (first 4 tokens) and candidate matching use
+  // the trade's own words, not generic ones.
+  const ordered = [...taxonomyTerms(base), ...terms];
+  return [...new Set(ordered)].filter(Boolean);
 }
 
 async function geocode(location: string): Promise<{ lat: number; lon: number; broad: boolean; isCountry: boolean; countryCode?: string } | null> {
@@ -224,7 +234,7 @@ function haversineKm(aLat: number, aLon: number, bLat: number, bLon: number): nu
 // than name matching: it returns businesses that ARE dentists even when
 // their name does not contain the word, and skips name-alikes that are
 // not. Name-regex stays as a second clause for unmapped businesses.
-const NICHE_TAGS: Record<string, [string, string][]> = {
+const BASE_NICHE_TAGS: Record<string, [string, string][]> = {
   dentist: [["amenity", "dentist"]],
   restaurant: [["amenity", "restaurant"], ["amenity", "fast_food"]],
   cafe: [["amenity", "cafe"]],
@@ -333,8 +343,17 @@ const NICHE_TAGS: Record<string, [string, string][]> = {
   ],
 };
 
+// Merged OSM tags: base map + every taxonomy occupation's tags
+// (union, base first). This is what lets a carpenter/welder/funeral
+// home search run tag-precise anywhere in the world.
+const NICHE_TAGS: Record<string, [string, string][]> = { ...BASE_NICHE_TAGS };
+for (const t of TAXONOMY) {
+  const existing = NICHE_TAGS[t.name] ?? [];
+  const seen = new Set(existing.map(([k, v]) => `${k}=${v}`));
+  NICHE_TAGS[t.name] = [...existing, ...t.tags.filter(([k, v]) => !seen.has(`${k}=${v}`))];
+}
+
 async function overpass(lat: number, lon: number, niche: string, terms: string[]): Promise<OsmElement[]> {
-  const regex = terms.join("|").replace(/[^a-z0-9| ]/g, "");
   const clauses: string[] = [];
   // DENSE-CITY FIX (2026-10-24, measured): the two regex clauses scan
   // every object in a 20 km radius (1,256 km²) — in London that never
@@ -345,14 +364,14 @@ async function overpass(lat: number, lon: number, niche: string, terms: string[]
   // (79 km², 16x less area). The 15s cap is NOT raised: geocode ≤6s +
   // map 15s + enrichment 38s ≈ 59s vs the 60s serverless max.
   const tags = NICHE_TAGS[niche] || [];
-  if (tags.length) {
-    for (const [k, v] of tags) {
-      // "*" = key exists (generic any-business shop/office/craft).
-      clauses.push(v === "*" ? `nwr["${k}"](around:20000,${lat},${lon});` : `nwr["${k}"="${v}"](around:20000,${lat},${lon});`);
-    }
-  } else {
-    clauses.push(`nwr["name"~"${regex}",i](around:5000,${lat},${lon});`);
-  }
+  // Known niche: precise tag clauses (taxonomy niches also get a
+  // 5 km name clause — their businesses are often office=company with
+  // the trade in the name). Unknown occupation: free-text fallback —
+  // tag-value regex across every business key + name/operator/brand
+  // regex — so ANY occupation typed is searched, never rejected.
+  clauses.push(
+    ...osmClausesForNiche(niche, tags, terms, { kind: "around", meters: 20000, lat, lon }),
+  );
   const ql = `[out:json][timeout:15];(${clauses.join("")});out center 150;`;
   const mirrors = process.env.OVERPASS_URL
     ? process.env.OVERPASS_URL.split(",").map((s) => s.trim()).filter(Boolean)
@@ -389,10 +408,10 @@ async function overpass(lat: number, lon: number, niche: string, terms: string[]
 // every-shop query is too heavy for the mirrors).
 async function overpassArea(countryCode: string, niche: string): Promise<OsmElement[]> {
   const tags = NICHE_TAGS[niche] || [];
-  if (!tags.length || niche === "business" || !/^[A-Z]{2}$/.test(countryCode)) return [];
-  const clauses = tags
-    .map(([k, v]) => (v === "*" ? `nwr["${k}"](area.a);` : `nwr["${k}"="${v}"](area.a);`))
-    .join("");
+  if (niche === "business" || !/^[A-Z]{2}$/.test(countryCode)) return [];
+  // Whole-country search for any occupation: taxonomy tags, or the
+  // free-text tag-value/name clauses when the occupation is unknown.
+  const clauses = osmClausesForNiche(niche, tags, nicheTerms(niche), { kind: "area" }).join("");
   const ql = `[out:json][timeout:15];area["ISO3166-1"="${countryCode}"]["boundary"="administrative"]->.a;(${clauses});out center 150;`;
   const mirrors = process.env.OVERPASS_URL
     ? process.env.OVERPASS_URL.split(",").map((x) => x.trim()).filter(Boolean)
@@ -509,7 +528,7 @@ async function osmApiFallback(lat: number, lon: number): Promise<OsmElement[]> {
 // Nominatim only wins when they are empty or slow. It answers by
 // ~14s, inside the 15s map cap. Nominatim's policy (1 req/s, named
 // User-Agent) is respected: one call per search, identified UA.
-const BUSINESS_KEYS = new Set(["amenity", "shop", "office", "tourism", "leisure", "healthcare", "craft"]);
+const BUSINESS_KEYS = new Set<string>(BUSINESS_TAG_KEYS);
 // GEO-FILTER (2026-10-25, measured live): Nominatim's full-text leg
 // ("<niche> in <location>") returns some businesses far outside the
 // searched city — a Delhi dentist search came back with Singapore
@@ -1001,10 +1020,11 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       const t = el.tags || {};
       const name = t.name;
       if (!name) continue;
-      const tagValues = [t.amenity, t.shop, t.office, t.tourism, t.leisure, t.healthcare, t.craft]
+      const tagValues = BUSINESS_TAG_KEYS.map((k) => t[k])
         .filter(Boolean)
         .join(" ")
-        .toLowerCase();
+        .toLowerCase()
+        .replace(/_/g, " ");
       // BUSINESS-ONLY (2026-10-25): the name match admitted non-business
       // OSM objects — "Default access to school play grounds in England"
       // is an access object, not a school. An element with none of the
