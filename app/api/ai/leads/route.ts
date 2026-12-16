@@ -174,7 +174,7 @@ async function handlePost(req: Request) {
   // Cache version bumped v7 -> v8 (2026-11-08): v7 entries predate the
   // country-box search, so exact queries (e.g. software/UAE) kept
   // serving the old 20 km desert-center empty result until expiry.
-  const searchKey = `search:v9:${normalizeNiche(niche)}|${where.toLowerCase().trim()}|${limitWanted}`;
+  const searchKey = `search:v10:${normalizeNiche(niche)}|${where.toLowerCase().trim()}|${limitWanted}`;
   let engine = await cacheGet<EngineResult>(searchKey, 6 * 3600_000);
   const fromCache = Boolean(engine);
   if (!engine) {
@@ -272,14 +272,14 @@ async function handlePost(req: Request) {
       // — the niche was unmapped). Checked before broadLocation so a
       // country search for an unmapped niche gets this, not the
       // coverage message below.
-      ? `We don't have a category for "${niche}" yet — try a broader industry instead, for example software, restaurants or dentists. The stored lead database currently covers the UAE, Nepal, New York, Seattle, Karachi and Dhaka (1,100,000+ businesses) and is expanding country by country.`
+      ? `No businesses matched "${niche}" in "${where}" yet — we searched the stored database and live OpenStreetMap listings worldwide. Try a broader industry instead, for example software, restaurants, dentists, or just "businesses" for every kind of business in the area.`
       : engine.broadLocation
         // Country with no stored results: say what the coverage is —
         // never the old "20 km search around its center" line, which
         // was false twice over (a country has no 20 km search, and
         // the stored DB is searched by country box now).
-        ? `"${where}" is a whole country, state or region. The stored lead database covers the UAE, Nepal, New York, Seattle, Karachi and Dhaka (1,100,000+ businesses) — try one of those places, or search a city inside "${where}" instead.`
-        : `No real businesses found for "${niche}"${searchedEmpty !== niche ? ` (searched as "${searchedEmpty}")` : ""} in "${where}" yet. The stored lead database currently covers the UAE, Nepal, New York, Seattle, Karachi and Dhaka (1,100,000+ businesses) and is expanding country by country — try a covered city, or double-check the industry and city spelling.`;
+        ? `"${where}" is a whole country, state or region and no listings matched there yet. Try a city inside "${where}" instead — city searches work worldwide — or a broader industry such as "businesses".`
+        : `No real businesses found for "${niche}"${searchedEmpty !== niche ? ` (searched as "${searchedEmpty}")` : ""} in "${where}" yet. We searched the stored database (UAE, Nepal, New York, Seattle, Karachi, Dhaka, London, Toronto) plus live OpenStreetMap listings, which cover every country. Try a bigger city nearby, a broader industry, or "businesses" for all business types.`;
   }
 
   if (leads.length === 0) {

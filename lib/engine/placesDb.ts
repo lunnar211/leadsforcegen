@@ -133,6 +133,19 @@ const CATEGORY_MAP: Record<string, string[]> = {
   marina: ["marina"],
   "golf course": ["golf_course", "country_club"],
   software: ["technical_service", "b2b_science_and_technology_service", "design_service", "professional_service", "corporate_or_business_office"],
+  // Generic broad search (2026-12-16): "businesses / companies / shops /
+  // any industry" means ANY business in the area. Empty category list is
+  // the marker queryOne uses for an unfiltered area query (see below) —
+  // previously "shop" silently meant supermarket and "businesses"
+  // matched nothing at all.
+  business: [],
+  // Extra trades users actually type (2026-12-16 broad-query fix).
+  // Broad buckets pair with name terms via BROAD_CATEGORY_NICHES.
+  textile: ["manufacturer", "fashion_and_apparel_store", "wholesaler"],
+  pharmaceutical: ["manufacturer", "pharmacy_and_drug_store", "b2b_science_and_technology_service"],
+  packaging: ["manufacturer", "supplier_or_distributor", "wholesaler"],
+  chemical: ["manufacturer", "b2b_industrial_and_machine_service"],
+  steel: ["manufacturer", "b2b_industrial_and_machine_service", "supplier_or_distributor"],
 };
 
 // Niches whose CATEGORY_MAP buckets are so broad (e.g. every
@@ -140,7 +153,7 @@ const CATEGORY_MAP: Record<string, string[]> = {
 // category match would return the wrong trade. For these, queryOne
 // pairs the category match with the name-term filter so a returned
 // row is both in a plausible bucket AND named like the trade.
-const BROAD_CATEGORY_NICHES = new Set(["software", "bakery", "accountant", "architect", "marketing", "cleaning", "insurance", "financial advisor", "mortgage", "jewelry", "photography", "furniture"]);
+const BROAD_CATEGORY_NICHES = new Set(["software", "bakery", "accountant", "architect", "marketing", "cleaning", "insurance", "financial advisor", "mortgage", "jewelry", "photography", "furniture", "textile", "pharmaceutical", "packaging", "chemical", "steel", "manufacturer"]);
 
 // COUNTRY SEARCH (2026-11-08): a whole country has no usable center
 // point — Nominatim puts the UAE at (24.0, 54.0), which is desert, so
@@ -267,6 +280,18 @@ async function queryOne(
   const nameOrClause = safeTerms.map((t) => `name.ilike.%${t}%`).join(",");
   try {
     let rows: PlaceRow[] = [];
+    // Generic "any business" search: no category or name filter at
+    // all — every stored business in the box, best listings first.
+    if (niche === "business") {
+      const { data, error } = await sb
+        .from("places")
+        .select(FIELDS)
+        .gte("lat", latMin).lte("lat", latMax)
+        .gte("lon", lonMin).lte("lon", lonMax)
+        .order("confidence", { ascending: false })
+        .limit(limit * 3);
+      return !error && data ? (data as PlaceRow[]) : [];
+    }
     const cats = CATEGORY_MAP[niche];
     if (cats?.length) {
       let q = sb

@@ -4,6 +4,9 @@ import { safeFetch } from "@/lib/safe-fetch";
 import { cacheGet, cacheSet } from "@/lib/cache";
 import { queryPlaces, KNOWN_NICHES, matchNicheByTokens, countryBoxFor } from "@/lib/engine/placesDb";
 import { aiVerifyLeads } from "@/lib/engine/verify";
+import { normalizeNiche } from "@/lib/engine/niche";
+
+export { normalizeNiche };
 import type { Lead } from "@/lib/types";
 
 // Search Everywhere — phase 2 (public sources only, per policy):
@@ -48,102 +51,6 @@ type OsmElement = {
   osmId?: number;
 };
 
-// Users misspell industries constantly ("Dantist", "Resturant") — and a
-// map search with the wrong spelling finds nothing. Normalize common
-// niches (and near-miss spellings, via edit distance) to a canonical term
-// before building the map query. Unknown niches pass through unchanged.
-const CANONICAL_NICHE: Record<string, string> = {
-  dentist: "dentist", dentists: "dentist", dantist: "dentist", dental: "dentist",
-  restaurant: "restaurant", restaurants: "restaurant", resturant: "restaurant", restraunt: "restaurant",
-  cafe: "cafe", cafes: "cafe", coffee: "cafe",
-  hotel: "hotel", hotels: "hotel",
-  plumber: "plumber", plumbers: "plumber", plumbing: "plumber",
-  electrician: "electrician", electricians: "electrician", eletrician: "electrician", electrical: "electrician",
-  salon: "salon", salons: "salon", hairdresser: "salon", hairdressers: "salon", barber: "salon",
-  gym: "gym", gyms: "gym", fitness: "gym",
-  pharmacy: "pharmacy", pharmacies: "pharmacy", pharmcy: "pharmacy", chemist: "pharmacy",
-  clinic: "clinic", clinics: "clinic", clinc: "clinic", hospital: "clinic", doctor: "clinic", doctors: "clinic",
-  lawyer: "lawyer", lawyers: "lawyer", lawer: "lawyer", attorney: "lawyer", attorneys: "lawyer", legal: "lawyer",
-  // Car family (2026-10-24: "Car owners" in Dubai returned empty even
-  // though Dubai holds car dealers — no car entry existed at all, so the
-  // niche passed through unmapped and matched nothing anywhere).
-  car: "car dealer", cars: "car dealer", "car dealer": "car dealer", "car dealers": "car dealer",
-  "car owners": "car dealer", "auto dealer": "car dealer", "auto dealers": "car dealer", automotive: "car dealer",
-  // Plurals for niches the category map already knows (same bug class:
-  // "schools"/"banks" passed through unmapped and only name-matched).
-  school: "school", schools: "school", teacher: "teacher", teachers: "teacher",
-  bank: "bank", banks: "bank", "real estate": "real estate", "travel agency": "travel agency",
-  "travel agencies": "travel agency", training: "training",
-  // Software / IT (2026-11-08): "software engineers" in Dubai returned
-  // empty — no software entry existed at all, so the niche passed
-  // through unmapped and matched nothing anywhere.
-  software: "software", "software engineer": "software", "software engineers": "software",
-  "software developer": "software", "software developers": "software",
-  developer: "software", developers: "software",
-  "software company": "software", "software companies": "software",
-  "it company": "software", "it companies": "software", "it services": "software",
-  it: "software", "tech company": "software", "tech companies": "software",
-  // Any-industry expansion (2026-12-13)
-  bakery: "bakery", bakeries: "bakery", bar: "bar", bars: "bar", pub: "bar", pubs: "bar",
-  supermarket: "supermarket", supermarkets: "supermarket", grocery: "supermarket", groceries: "supermarket",
-  "car repair": "car repair", mechanic: "car repair", mechanics: "car repair", garage: "car repair",
-  vet: "vet", vets: "vet", veterinary: "vet", florist: "florist", florists: "florist",
-  bookstore: "bookstore", bookstores: "bookstore", optician: "optician", opticians: "optician",
-  accountant: "accountant", accountants: "accountant", accounting: "accountant",
-  architect: "architect", architects: "architect", architecture: "architect",
-  construction: "construction", builder: "construction", builders: "construction", contractor: "construction", contractors: "construction",
-  manufacturer: "manufacturer", manufacturers: "manufacturer", factory: "manufacturer", factories: "manufacturer", manufacturing: "manufacturer",
-  wholesale: "wholesale", wholesaler: "wholesale", wholesalers: "wholesale", distributor: "wholesale", distributors: "wholesale",
-  logistics: "logistics", shipping: "logistics", courier: "logistics", freight: "logistics",
-  marketing: "marketing", "marketing agency": "marketing", advertising: "marketing",
-  media: "media", "event planner": "event planner", "event planners": "event planner", events: "event planner",
-  cleaning: "cleaning", "cleaning service": "cleaning", clothing: "clothing", fashion: "clothing", boutique: "clothing",
-  electronics: "electronics", furniture: "furniture", hardware: "hardware", jewelry: "jewelry", jewellery: "jewelry",
-  "pet store": "pet store", laundry: "laundry", printing: "printing", security: "security",
-  insurance: "insurance", "financial advisor": "financial advisor", mortgage: "mortgage",
-  "property management": "property management", rental: "rental", rentals: "rental", taxi: "taxi",
-  agriculture: "agriculture", farm: "agriculture", farms: "agriculture", energy: "energy", telecom: "telecom",
-  "gas station": "gas station", "shopping mall": "shopping mall", mall: "shopping mall",
-  museum: "museum", museums: "museum", cinema: "cinema", theatre: "theatre", theater: "theatre",
-  spa: "spa", spas: "spa", "mental health": "mental health", "senior care": "senior care",
-  childcare: "childcare", university: "university", universities: "university", research: "research",
-  nonprofit: "nonprofit", "non profit": "nonprofit", government: "government",
-  "sports store": "sports store", "toy store": "toy store", "office supplies": "office supplies",
-  "music store": "music store", photography: "photography", photographer: "photography",
-  catering: "catering", "food truck": "food truck", brewery: "brewery", campground: "campground",
-  marina: "marina", "golf course": "golf course", retail: "supermarket", shop: "supermarket", shops: "supermarket", store: "supermarket",
-};
-
-function levenshtein(a: string, b: string): number {
-  const row = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    let prev = row[0];
-    row[0] = i;
-    for (let j = 1; j <= b.length; j++) {
-      const cur = row[j];
-      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
-      prev = cur;
-    }
-  }
-  return row[b.length];
-}
-
-export function normalizeNiche(raw: string): string {
-  const base = raw.toLowerCase().trim();
-  if (!base) return base;
-  if (CANONICAL_NICHE[base]) return CANONICAL_NICHE[base];
-  if (base.length >= 5) {
-    let bestKey = "";
-    let bestDist = 3; // accept distance 1-2 only
-    for (const key of Object.keys(CANONICAL_NICHE)) {
-      const d = levenshtein(base, key);
-      if (d < bestDist) { bestDist = d; bestKey = key; }
-    }
-    if (bestKey) return CANONICAL_NICHE[bestKey];
-  }
-  return base;
-}
-
 // Free-text intent (2026-10-24): clients type ANYTHING ("car owners",
 // "shops that fix phones", "people who need loans") — the engine must
 // understand the intent and map it onto a real business category, never
@@ -166,14 +73,20 @@ function nicheTokens(raw: string): string[] {
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean)
-    .map((t) => (t.length > 3 && t.endsWith("s") && !t.endsWith("ss") ? t.slice(0, -1) : t))
+    .map((t) =>
+      t.endsWith("ies") && t.length > 4 ? `${t.slice(0, -3)}y`
+      : t.endsWith("sses") ? t.slice(0, -2)
+      : t.length > 3 && t.endsWith("s") && !t.endsWith("ss") ? t.slice(0, -1)
+      : t,
+    )
     .filter((t) => t.length >= 3 && !NICHE_STOPWORDS.has(t));
 }
 
 async function classifyNiche(raw: string): Promise<string | null> {
   const key = process.env.GROQ_API_KEY;
   if (!key) return null;
-  const prompt = `The user typed a business search phrase: "${raw}". Pick the SINGLE closest business category from this exact list, or NONE if none fits: ${KNOWN_NICHES.join(", ")}. Reply with ONLY the category name or NONE, nothing else.`;
+  const safeRaw = raw.replace(/["\n\r]/g, " ").slice(0, 80);
+  const prompt = `The user typed a business search phrase: "${safeRaw}". Pick the SINGLE closest business category from this exact list, or NONE if none fits: ${KNOWN_NICHES.join(", ")}. Reply with ONLY the category name or NONE, nothing else.`;
   try {
     const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
@@ -249,6 +162,13 @@ function nicheTerms(niche: string): string[] {
     jewelry: ["jewelry", "jewellery", "gold", "diamond"],
     photography: ["photography", "photo", "studio"],
     furniture: ["furniture", "home", "interior"],
+    textile: ["textile", "garment", "fabric", "clothing"],
+    pharmaceutical: ["pharmaceutical", "pharma", "medicine"],
+    packaging: ["packaging", "package", "box"],
+    chemical: ["chemical", "chemicals"],
+    steel: ["steel", "metal", "iron"],
+    manufacturer: ["manufacturer", "manufacturing", "factory", "industrial"],
+    business: ["business", "shop", "store", "office", "company"],
   };
   for (const s of synonyms[base] || synonyms[singular] || []) terms.add(s);
   return [...terms].filter(Boolean);
@@ -322,7 +242,7 @@ const NICHE_TAGS: Record<string, [string, string][]> = {
   // back to weak name matching only — school/bank searches abroad
   // came back empty while dentist searches (precise amenity tag)
   // worked. That gap is exactly why users saw "only doctors work".
-  school: [["amenity", "school"], ["amenity", "college"], ["amenity", "university"], ["amenity", "kindergarten"]],
+  school: [["amenity", "school"], ["amenity", "college"], ["amenity", "university"], ["amenity", "kindergarten"], ["amenity", "driving_school"], ["amenity", "language_school"]],
   teacher: [["amenity", "school"], ["amenity", "college"], ["amenity", "university"]],
   training: [["amenity", "school"], ["amenity", "college"], ["office", "educational_institution"]],
   bank: [["amenity", "bank"]],
@@ -354,7 +274,7 @@ const NICHE_TAGS: Record<string, [string, string][]> = {
   "event planner": [["office", "event_management"], ["amenity", "events_venue"]],
   cleaning: [["shop", "laundry"], ["office", "cleaning"]],
   clothing: [["shop", "clothes"], ["shop", "fashion"]],
-  electronics: [["shop", "electronics"], ["shop", "computer"], ["shop", "mobile_phone"]],
+  electronics: [["shop", "electronics"], ["shop", "computer"], ["shop", "mobile_phone"], ["craft", "electronics_repair"]],
   furniture: [["shop", "furniture"]],
   hardware: [["shop", "hardware"], ["shop", "doityourself"]],
   jewelry: [["shop", "jewelry"]],
@@ -396,6 +316,21 @@ const NICHE_TAGS: Record<string, [string, string][]> = {
   marina: [["leisure", "marina"]],
   "golf course": [["leisure", "golf_course"]],
   "home service": [["craft", "plumber"], ["craft", "electrician"], ["craft", "carpenter"]],
+  textile: [["shop", "fabric"], ["industrial", "textile"]],
+  pharmaceutical: [["industrial", "pharmaceutical"], ["office", "pharmaceutical"]],
+  packaging: [["industrial", "packaging"]],
+  chemical: [["industrial", "chemical"]],
+  steel: [["industrial", "steel"]],
+  // Generic any-business: every shop/office/craft plus the common
+  // amenity/tourism/leisure business types. "*" = key exists.
+  business: [
+    ["shop", "*"], ["office", "*"], ["craft", "*"],
+    ["amenity", "restaurant"], ["amenity", "cafe"], ["amenity", "pharmacy"],
+    ["amenity", "bank"], ["amenity", "clinic"], ["amenity", "dentist"],
+    ["amenity", "fast_food"], ["amenity", "bar"], ["amenity", "fuel"],
+    ["tourism", "hotel"], ["tourism", "guest_house"], ["leisure", "fitness_centre"],
+    ["healthcare", "clinic"],
+  ],
 };
 
 async function overpass(lat: number, lon: number, niche: string, terms: string[]): Promise<OsmElement[]> {
@@ -412,7 +347,8 @@ async function overpass(lat: number, lon: number, niche: string, terms: string[]
   const tags = NICHE_TAGS[niche] || [];
   if (tags.length) {
     for (const [k, v] of tags) {
-      clauses.push(`nwr["${k}"="${v}"](around:20000,${lat},${lon});`);
+      // "*" = key exists (generic any-business shop/office/craft).
+      clauses.push(v === "*" ? `nwr["${k}"](around:20000,${lat},${lon});` : `nwr["${k}"="${v}"](around:20000,${lat},${lon});`);
     }
   } else {
     clauses.push(`nwr["name"~"${regex}",i](around:5000,${lat},${lon});`);
@@ -435,6 +371,42 @@ async function overpass(lat: number, lon: number, niche: string, terms: string[]
     if (!res.ok) throw new Error(`overpass ${res.status}`);
     const data = (await res.json()) as { elements?: OsmElement[] };
     if (!data.elements) throw new Error("overpass empty");
+    return data.elements;
+  });
+  try {
+    return await Promise.any(attempts);
+  } catch {
+    return [];
+  }
+}
+
+// Whole-country Overpass leg (2026-12-16): countries outside the
+// stored database (India, Germany, Australia...) previously got only
+// the Nominatim text leg, which returns a thin, name-only slice.
+// An area query by ISO country code returns tag-precise businesses
+// anywhere in the country. Raced against Nominatim — first non-empty
+// wins — and skipped for the generic niche (a whole-country
+// every-shop query is too heavy for the mirrors).
+async function overpassArea(countryCode: string, niche: string): Promise<OsmElement[]> {
+  const tags = NICHE_TAGS[niche] || [];
+  if (!tags.length || niche === "business" || !/^[A-Z]{2}$/.test(countryCode)) return [];
+  const clauses = tags
+    .map(([k, v]) => (v === "*" ? `nwr["${k}"](area.a);` : `nwr["${k}"="${v}"](area.a);`))
+    .join("");
+  const ql = `[out:json][timeout:15];area["ISO3166-1"="${countryCode}"]["boundary"="administrative"]->.a;(${clauses});out center 150;`;
+  const mirrors = process.env.OVERPASS_URL
+    ? process.env.OVERPASS_URL.split(",").map((x) => x.trim()).filter(Boolean)
+    : OVERPASS_MIRRORS;
+  const attempts = mirrors.map(async (mirror): Promise<OsmElement[]> => {
+    const res = await fetch(mirror, {
+      method: "POST",
+      headers: { "User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      body: new URLSearchParams({ data: ql }),
+      signal: AbortSignal.timeout(18000),
+    });
+    if (!res.ok) throw new Error(`overpass ${res.status}`);
+    const data = (await res.json()) as { elements?: OsmElement[] };
+    if (!data.elements?.length) throw new Error("overpass empty");
     return data.elements;
   });
   try {
@@ -548,7 +520,7 @@ const BUSINESS_KEYS = new Set(["amenity", "shop", "office", "tourism", "leisure"
 const NOMINATIM_MAX_DIST_KM = 100;
 async function nominatimPoi(niche: string, location: string, center?: { lat: number; lon: number; broad: boolean }): Promise<OsmElement[]> {
   try {
-    const q = `${niche} in ${location}`;
+    const q = niche === "business" ? `shop in ${location}` : `${niche} in ${location}`;
     const url = `https://nominatim.openstreetmap.org/search?format=json&limit=50&addressdetails=0&q=${encodeURIComponent(q)}`;
     const res = await fetch(url, {
       headers: { "User-Agent": UA, Accept: "application/json" },
@@ -929,7 +901,15 @@ export async function searchEverywhere(niche: string, location: string, limit: n
     // map race and CSE entirely (DB latency added to the other path
     // is milliseconds). Empty/uncovered searches still run the full
     // discovery set, capped as before.
-    const dbPlaces = await queryPlaces(niche, terms, geo.lat, geo.lon, 20, limit, countryBox ?? undefined).catch(() => []);
+    let dbPlaces = await queryPlaces(niche, terms, geo.lat, geo.lon, 20, limit, countryBox ?? undefined).catch(() => []);
+    // Sparse-area widening (2026-12-16): a small town may hold only a
+    // couple of stored rows inside 20 km while the next town (inside
+    // 50 km) holds plenty. One extra indexed DB query, merged by id.
+    if (!countryBox && dbPlaces.length < Math.min(limit, 5)) {
+      const wider = await queryPlaces(niche, terms, geo.lat, geo.lon, 50, limit).catch(() => []);
+      const seenIds = new Set(dbPlaces.map((r) => r.id));
+      dbPlaces = [...dbPlaces, ...wider.filter((r) => !seenIds.has(r.id))];
+    }
     tlog("db", `rows=${dbPlaces.length}${countryBox ? " country-box" : ""}`);
     countryWide = Boolean(countryBox && dbPlaces.length > 0);
     let elements: OsmElement[] = [];
@@ -963,15 +943,48 @@ export async function searchEverywhere(niche: string, location: string, limit: n
         setTimeout(() => nominatimPoi(niche, location, geo).then(resolve, () => resolve([])), geo.broad ? 0 : 8000),
       );
       const mapLegs = geo.broad
-        ? [nonEmpty(delayedNominatim).then((els) => ({ els, leg: "nominatim" }))]
+        ? [
+            nonEmpty(delayedNominatim).then((els) => ({ els, leg: "nominatim" })),
+            // Whole-country area query for countries with no stored
+            // box (stored-box countries already answered from the DB).
+            ...(geo.isCountry && geo.countryCode && !countryBox
+              ? [nonEmpty(overpassArea(geo.countryCode, niche)).then((els) => ({ els, leg: "overpass-area" }))]
+              : []),
+          ]
         : [
             nonEmpty(overpass(geo.lat, geo.lon, niche, terms)).then((els) => ({ els, leg: "overpass" })),
             nonEmpty(osmApiFallback(geo.lat, geo.lon)).then((els) => ({ els, leg: "osm-api" })),
             nonEmpty(delayedNominatim).then((els) => ({ els, leg: "nominatim" })),
           ];
-      const mapChain = Promise.any(mapLegs).catch(() => ({ els: [] as OsmElement[], leg: "none" }));
+      // Non-stored whole country: Nominatim answers fast but thin
+      // (measured: "dentist in Germany" = 2 rows) while the Overpass
+      // area leg is slower and far richer — first-non-empty would
+      // always pick the thin leg. Collect both (20s cap) and merge.
+      const collectBroad = geo.broad && geo.isCountry && !countryBox;
+      // Partial results are kept as legs settle, so the cap below can
+      // return the thin-but-real Nominatim rows instead of discarding
+      // them while waiting on a slow area leg.
+      const partial: { els: OsmElement[]; leg: string } = { els: [], leg: "none" };
+      const mapChain = collectBroad
+        ? Promise.allSettled(
+            mapLegs.map((legP) =>
+              legP.then((v) => {
+                const seenEls = new Set(partial.els.map((el) => `${el.type}/${el.id}`));
+                for (const el of v.els) {
+                  const k = `${el.type}/${el.id}`;
+                  if (!seenEls.has(k)) { seenEls.add(k); partial.els.push(el); }
+                }
+                if (v.els.length && partial.leg === "none") partial.leg = v.leg;
+                return v;
+              }),
+            ),
+          ).then(() => partial)
+        : Promise.any(mapLegs).catch(() => ({ els: [] as OsmElement[], leg: "none" }));
       const mapCap = new Promise<{ els: OsmElement[]; leg: string }>((r) =>
-        setTimeout(() => r({ els: [], leg: "timeout" }), 15000),
+        setTimeout(
+          () => r(collectBroad && partial.els.length ? partial : { els: [], leg: "timeout" }),
+          collectBroad ? 20000 : 15000,
+        ),
       );
       const mapWon = await Promise.race([mapChain, mapCap]);
       elements = mapWon.els;
@@ -979,6 +992,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       tlog("map", `leg=${mapLeg} els=${elements.length} cse=${cseRows.length}`);
     }
     const precisePairs = new Set((NICHE_TAGS[niche] || []).map(([k, v]) => `${k}=${v}`));
+    const preciseKeys = new Set((NICHE_TAGS[niche] || []).filter(([, v]) => v === "*").map(([k]) => k));
 
     type Candidate = { el: OsmElement; name: string; website?: string; phone?: string; email?: string; address?: string; hours?: string; precise: boolean; distKm: number; socialsSeed?: string[]; sourceUrl?: string; sourceName?: string; confidence?: number; osmDetails?: boolean };
     const candidates: Candidate[] = [];
@@ -998,7 +1012,10 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       if (!tagValues) continue;
       // Precise = the business carries the niche's canonical OSM tag
       // (amenity=dentist), independent of what its name happens to say.
-      const precise = Object.entries(t).some(([k, v]) => precisePairs.has(`${k}=${v}`));
+      const precise =
+        niche === "business"
+          ? Boolean(tagValues)
+          : Object.entries(t).some(([k, v]) => precisePairs.has(`${k}=${v}`) || preciseKeys.has(k));
       const matches = precise || terms.some(
         (term) => tagValues.includes(term) || name.toLowerCase().includes(term),
       );
@@ -1024,7 +1041,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
         precise,
         distKm,
         sourceName:
-          mapLeg === "overpass"
+          mapLeg === "overpass" || mapLeg === "overpass-area"
             ? "OpenStreetMap (Overpass)"
             : mapLeg === "osm-api"
               ? "OpenStreetMap (OSM API)"
@@ -1078,7 +1095,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
     candidates.sort(
       (a, b) =>
         Number(b.precise) - Number(a.precise) ||
-        (countryWide ? (b.confidence ?? 0) - (a.confidence ?? 0) : a.distKm - b.distKm),
+        ((countryWide || broadLocation) ? (b.confidence ?? 0) - (a.confidence ?? 0) : a.distKm - b.distKm),
     );
 
     // Enrichment runs with limited concurrency under a hard deadline tied
@@ -1275,7 +1292,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
         location: e.address || location,
         size: "",
         website: c.website ? domainOf(c.website) : "",
-        description: `Real business found via ${c.sourceName || "OpenStreetMap"}${c.website ? " with a live website" : ""}${!countryWide && c.distKm < 900 ? `, ${c.distKm.toFixed(1)} km from the ${location} center` : ""}${c.osmDetails ? ". Phone/website from its OpenStreetMap listing" : ""}. Contacts are published by the business itself — verify before outreach.`,
+        description: `Real business found via ${c.sourceName || "OpenStreetMap"}${c.website ? " with a live website" : ""}${!countryWide && !broadLocation && c.distKm < 900 ? `, ${c.distKm.toFixed(1)} km from the ${location} center` : ""}${c.osmDetails ? ". Phone/website from its OpenStreetMap listing" : ""}. Contacts are published by the business itself — verify before outreach.`,
         score,
         email,
         phone,
@@ -1362,7 +1379,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
         aiFiltered = v.dropped;
       }
     } catch { /* filter is best-effort; unfiltered results still serve */ }
-    return { leads, pagesRead, placesFound: candidates.length, aiFiltered, resolvedNiche, broadLocation, countryWide, nicheMapped };
+    return { leads, pagesRead, placesFound: candidates.length, aiFiltered, resolvedNiche, broadLocation, countryWide: countryWide || (broadLocation && leads.length > 0), nicheMapped };
   } catch {
     return { ...empty, resolvedNiche, broadLocation, countryWide, nicheMapped };
   }
