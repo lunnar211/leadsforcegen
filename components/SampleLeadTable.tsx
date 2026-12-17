@@ -12,6 +12,17 @@ export default function SampleLeadTable({ tabs }: { tabs: SampleTab[] }) {
   const active = tabs.find((t) => t.id === activeId) ?? tabs[0];
   if (!active) return null;
 
+  // Contact-quality summary for the visible sample (competitors lead
+  // with verified-contact counts; ours are counted from the rows
+  // actually shown, never invented).
+  const shown = active.rows;
+  const phoneCount = shown.filter((r) => r.contactKind === "phone").length;
+  const emailCount = shown.filter((r) => r.contactKind === "email").length;
+  const websiteCount = shown.filter((r) => r.website).length;
+  const avgScore = shown.length
+    ? Math.round(shown.reduce((sum, r) => sum + r.score, 0) / shown.length)
+    : 0;
+
   return (
     <div className="mx-auto mt-10 max-w-4xl text-left">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-fg pb-3">
@@ -42,6 +53,14 @@ export default function SampleLeadTable({ tabs }: { tabs: SampleTab[] }) {
           ))}
         </div>
       </div>
+
+      <p className="mt-3 flex flex-wrap gap-2 text-xs font-semibold text-muted" aria-label="Sample contact quality">
+        <span className="rounded-full border border-border bg-card px-2.5 py-1">{shown.length} businesses</span>
+        <span className="rounded-full border border-border bg-card px-2.5 py-1">{phoneCount} shown with phone</span>
+        <span className="rounded-full border border-border bg-card px-2.5 py-1">{emailCount} shown with email</span>
+        <span className="rounded-full border border-border bg-card px-2.5 py-1">{websiteCount} with website</span>
+        <span className="rounded-full border border-border bg-card px-2.5 py-1">Average score {avgScore}</span>
+      </p>
 
       <div className="overflow-x-auto">
         <table className="w-full min-w-[620px] border-collapse text-sm">

@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
-import { Plus_Jakarta_Sans, Fraunces, IBM_Plex_Mono } from "next/font/google";
+import { Plus_Jakarta_Sans, Fraunces, IBM_Plex_Mono, Noto_Sans_Arabic, Noto_Sans_Devanagari } from "next/font/google";
 import "./globals.css";
 import Nav from "@/components/Nav";
 import SiteBanner from "@/components/SiteBanner";
@@ -19,6 +19,20 @@ const fraunces = Fraunces({
   subsets: ["latin"],
   display: "swap",
   variable: "--font-fraunces",
+});
+// Business names are worldwide (any-country search): Arabic (Dubai,
+// Karachi) and Devanagari (Kathmandu) names rendered as empty boxes on
+// browsers without those fonts (daily audit 2026-12-16/17). Self-hosted
+// via next/font, so no external font request at runtime.
+const notoArabic = Noto_Sans_Arabic({
+  subsets: ["arabic"],
+  display: "swap",
+  variable: "--font-arabic",
+});
+const notoDevanagari = Noto_Sans_Devanagari({
+  subsets: ["devanagari"],
+  display: "swap",
+  variable: "--font-devanagari",
 });
 const plexMono = IBM_Plex_Mono({
   subsets: ["latin"],
@@ -101,7 +115,7 @@ const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem("lfg-theme");if
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${jakarta.variable} ${fraunces.variable} ${plexMono.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${jakarta.variable} ${fraunces.variable} ${plexMono.variable} ${notoArabic.variable} ${notoDevanagari.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ORG_JSON_LD) }} />

@@ -1,6 +1,7 @@
 import "server-only";
 import { cacheLife } from "next/cache";
 import { queryPlaces, type PlaceRow } from "@/lib/engine/placesDb";
+import { isPlausibleSampleRow } from "@/lib/sampleGuard";
 
 // Guest-visible product proof (homepage sample table).
 //
@@ -161,6 +162,7 @@ export async function getPreviewLeads(
       limit,
     ).catch(() => []);
     return rows
+      .filter((p) => isPlausibleSampleRow(p, nicheCanonical))
       .map((p) => toRow(p, center.name))
       .sort((a, b) => b.score - a.score)
       .slice(0, limit);
@@ -176,10 +178,11 @@ export async function getSampleLeads(): Promise<SampleTab[]> {
   const tabs: SampleTab[] = [];
   try {
     const [dubai, kathmandu] = await Promise.all([
-      queryPlaces("dentist", ["dentist"], 25.2048, 55.2708, 20, 6).catch(() => []),
-      queryPlaces("restaurant", ["restaurant"], 27.7172, 85.324, 20, 6).catch(() => []),
+      queryPlaces("dentist", ["dentist"], 25.2048, 55.2708, 20, 12).catch(() => []),
+      queryPlaces("restaurant", ["restaurant"], 27.7172, 85.324, 20, 12).catch(() => []),
     ]);
     const dubaiRows = dubai
+      .filter((p) => isPlausibleSampleRow(p, "dentist"))
       .map((p) => toRow(p, "Dubai"))
       .sort((a, b) => b.score - a.score)
       .slice(0, 6);
@@ -187,6 +190,7 @@ export async function getSampleLeads(): Promise<SampleTab[]> {
       tabs.push({ id: "dubai-dentists", label: "Dentists · Dubai", live: true, rows: dubaiRows });
     }
     const kathmanduRows = kathmandu
+      .filter((p) => isPlausibleSampleRow(p, "restaurant"))
       .map((p) => toRow(p, "Kathmandu"))
       .sort((a, b) => b.score - a.score)
       .slice(0, 6);
