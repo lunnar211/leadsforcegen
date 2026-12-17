@@ -75,9 +75,9 @@ export default function SampleLeadTable({ tabs }: { tabs: SampleTab[] }) {
               <th scope="col" className="py-3 font-semibold">Source</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody key={active.id}>
             {active.rows.map((r) => (
-              <tr key={r.name} className="border-b border-border align-top">
+              <tr key={`${active.id}-${r.name}`} className="border-b border-border align-top">
                 <td className="py-3 pr-4">
                   <span className="block font-semibold text-fg">{r.name}</span>
                   <span className="mt-0.5 block text-xs text-muted">{r.meta}</span>
@@ -113,9 +113,15 @@ export default function SampleLeadTable({ tabs }: { tabs: SampleTab[] }) {
           Score = published phone + email + website + source quality.
         </p>
         <p className="flex flex-wrap gap-x-4 gap-y-1">
-          <Link href="/leads/dubai/dentists" className="font-semibold text-accent-text underline underline-offset-2">
-            All dentists in Dubai →
-          </Link>
+          {active.id === "kathmandu-restaurants" ? (
+            <Link href="/leads/kathmandu/restaurants" className="font-semibold text-accent-text underline underline-offset-2">
+              All restaurants in Kathmandu →
+            </Link>
+          ) : (
+            <Link href="/leads/dubai/dentists" className="font-semibold text-accent-text underline underline-offset-2">
+              All dentists in Dubai →
+            </Link>
+          )}
           <Link href="/signup" className="font-semibold text-accent-text underline underline-offset-2">
             Run your own search →
           </Link>
