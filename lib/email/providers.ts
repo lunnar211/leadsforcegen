@@ -1,5 +1,8 @@
 import "server-only";
 import nodemailer from "nodemailer";
+import { googleAccessToken } from "@/lib/email/gmail";
+import { attachmentAllowed } from "@/lib/email/attachments";
+export { attachmentAllowed };
 
 // Outbound mail for the Pro bulk panel. The user brings their OWN free
 // provider key (Brevo 300/day free, Resend 100/day free, or any SMTP
@@ -11,7 +14,9 @@ import nodemailer from "nodemailer";
 export type ProviderCreds =
   | { provider: "brevo"; apiKey: string }
   | { provider: "resend"; apiKey: string }
-  | { provider: "smtp"; host: string; port: number; secure: boolean; user: string; pass: string };
+  | { provider: "smtp"; host: string; port: number; secure: boolean; user: string; pass: string }
+  | { provider: "gmail"; refreshToken: string; email: string };
+
 
 export type Attachment = { name: string; content: string; type: string };
 
@@ -43,6 +48,7 @@ function esc(s: string): string {
 export function buildHtml(opts: {
   template: string;
   bodyHtml: string;
+  postalAddress?: string;
   token: string;
   senderName: string;
 }): string {
@@ -50,7 +56,9 @@ export function buildHtml(opts: {
   const pixel = `<img src="${base}/api/email/open/${opts.token}" width="1" height="1" alt="" style="display:none" />`;
   const footer = `<div style="margin-top:32px;border-top:1px solid #e2e8f0;padding-top:16px;font-size:12px;color:#64748b">` +
     `<p>You received this email from ${esc(opts.senderName)}. If you don't want emails like this anymore, ` +
-    `<a href="${base}/api/email/unsubscribe/${opts.token}">unsubscribe here</a> and you will never hear from this sender again.</p></div>`;
+    `<a href="${base}/api/email/unsubscribe/${opts.token}">unsubscribe here</a> and you will never hear from this sender again.</p>` +
+    (opts.postalAddress ? `<p>${esc(opts.senderName)} · ${esc(opts.postalAddress)}</p>` : "") +
+    `</div>`;
   const inner = opts.bodyHtml;
   let wrapped: string;
   if (opts.template === "announcement") {
@@ -91,6 +99,30 @@ async function postJson(url: string, headers: Record<string, string>, body: unkn
   }
 }
 
+// Pooled SMTP transport (2026-12-17): creating a fresh transport +
+// TLS handshake per recipient throttled/locked Gmail SMTP sends and
+// burned the 50s deadline. One pooled transport per credential set.
+const smtpPool = new Map<string, ReturnType<typeof nodemailer.createTransport>>();
+function smtpTransport(creds: Extract<ProviderCreds, { provider: "smtp" }>) {
+  const key = `${creds.host}:${creds.port}:${creds.user}`;
+  let t = smtpPool.get(key);
+  if (!t) {
+    t = nodemailer.createTransport({
+      host: creds.host,
+      port: creds.port,
+      secure: creds.secure,
+      auth: { user: creds.user, pass: creds.pass },
+      pool: true,
+      maxConnections: 3,
+      connectionTimeout: 15000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+    });
+    smtpPool.set(key, t);
+  }
+  return t;
+}
+
 export async function sendOne(creds: ProviderCreds, msg: Outgoing): Promise<void> {
   if (creds.provider === "brevo") {
     await postJson(
@@ -123,15 +155,56 @@ export async function sendOne(creds: ProviderCreds, msg: Outgoing): Promise<void
     );
     return;
   }
-  const transport = nodemailer.createTransport({
-    host: creds.host,
-    port: creds.port,
-    secure: creds.secure,
-    auth: { user: creds.user, pass: creds.pass },
-    connectionTimeout: 15000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000,
-  });
+  if (creds.provider === "gmail") {
+    // Official Gmail API: Google sets From to the connected account.
+    const accessToken = await googleAccessToken(creds.refreshToken);
+    const boundary = `lfg_${Date.now().toString(36)}`;
+    const headers = [
+      `From: ${msg.fromName.replace(/[\r\n<>]/g, "")} <${creds.email}>`,
+      `To: ${msg.to}`,
+      ...(msg.replyTo ? [`Reply-To: ${msg.replyTo}`] : []),
+      `Subject: =?UTF-8?B?${Buffer.from(msg.subject, "utf8").toString("base64")}?=`,
+      "MIME-Version: 1.0",
+      msg.attachments.length
+        ? `Content-Type: multipart/mixed; boundary="${boundary}"`
+        : `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    ];
+    const parts: string[] = [
+      `--${boundary}`,
+      'Content-Type: text/plain; charset="UTF-8"',
+      "",
+      msg.text,
+      `--${boundary}`,
+      'Content-Type: text/html; charset="UTF-8"',
+      "",
+      msg.html,
+    ];
+    for (const a of msg.attachments) {
+      parts.push(
+        `--${boundary}`,
+        `Content-Type: ${a.type || "application/octet-stream"}; name="${safeName(a.name)}"`,
+        "Content-Transfer-Encoding: base64",
+        `Content-Disposition: attachment; filename="${safeName(a.name)}"`,
+        "",
+        a.content.replace(/(.{76})/g, "$1\r\n"),
+      );
+    }
+    parts.push(`--${boundary}--`);
+    const raw = Buffer.from([...headers, "", ...parts].join("\r\n"), "utf8")
+      .toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ raw }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`Gmail ${res.status}: ${text.slice(0, 200)}`);
+    }
+    return;
+  }
+  const transport = smtpTransport(creds);
   await transport.sendMail({
     from: `${msg.fromName} <${msg.fromEmail}>`,
     to: msg.to,

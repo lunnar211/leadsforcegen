@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireProUser, loadSettings } from "@/lib/email/guard";
+import { requireProUser, loadSettings, decryptCreds } from "@/lib/email/guard";
 import { decryptSecret } from "@/lib/email/crypto";
 import { sendOne, type ProviderCreds } from "@/lib/email/providers";
 import { platformSender } from "@/lib/email/platform";
@@ -70,19 +70,7 @@ export async function POST(req: Request) {
   }
   let creds: ProviderCreds;
   try {
-    const raw = JSON.parse(decryptSecret(settings.creds as string)) as Record<string, unknown>;
-    if (settings.provider === "brevo" || settings.provider === "resend") {
-      creds = { provider: settings.provider, apiKey: String(raw.apiKey || "") };
-    } else {
-      creds = {
-        provider: "smtp",
-        host: String(raw.host || ""),
-        port: Number(raw.port || 587),
-        secure: Boolean(raw.secure),
-        user: String(raw.user || ""),
-        pass: String(raw.pass || ""),
-      };
-    }
+    creds = decryptCreds(settings);
   } catch {
     return NextResponse.json({ ok: false, error: "Saved provider credentials could not be read. Re-save them in Settings." }, { status: 502 });
   }

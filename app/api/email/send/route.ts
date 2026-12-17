@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { serviceClient } from "@/lib/quota";
-import { requireProUser, loadSettings } from "@/lib/email/guard";
+import { requireProUser, loadSettings, decryptCreds, settingsBlob } from "@/lib/email/guard";
 import { decryptSecret, encryptSecret, hashToken } from "@/lib/email/crypto";
 import { extractEmails } from "@/lib/email/extract";
-import { buildHtml, rewriteLinks, sendOne, fireWebhook, type Attachment, type ProviderCreds } from "@/lib/email/providers";
+import { buildHtml, rewriteLinks, sendOne, fireWebhook, attachmentAllowed, type Attachment, type ProviderCreds } from "@/lib/email/providers";
 import { platformSender } from "@/lib/email/platform";
 import { getBlocklist, isBlocked } from "@/lib/engine/blocklist";
 
@@ -19,7 +19,7 @@ import { getBlocklist, isBlocked } from "@/lib/engine/blocklist";
 // manual Resume, or the drain cron. The software never limits you
 // beyond what your provider allows.
 const MAX_CAMPAIGN_RECIPIENTS = 5000;
-const DAILY_CAPS: Record<string, number> = { brevo: 300, resend: 100, smtp: 500, platform: 300 };
+const DAILY_CAPS: Record<string, number> = { brevo: 300, resend: 100, smtp: 500, gmail: 500, platform: 300 };
 const MAX_ATTACH_BYTES = 2 * 1024 * 1024;
 const SEND_DEADLINE_MS = 50_000;
 
@@ -64,24 +64,28 @@ export async function POST(req: Request) {
     replyTo = platformReplyTo || plat.fromEmail;
   } else {
     try {
-      const raw = JSON.parse(decryptSecret(settings.creds as string)) as Record<string, unknown>;
-      if (settings.provider === "brevo" || settings.provider === "resend") {
-        creds = { provider: settings.provider, apiKey: String(raw.apiKey || "") };
-      } else {
-        creds = {
-          provider: "smtp",
-          host: String(raw.host || ""),
-          port: Number(raw.port || 587),
-          secure: Boolean(raw.secure),
-          user: String(raw.user || ""),
-          pass: String(raw.pass || ""),
-        };
-      }
+      creds = decryptCreds(settings);
+      if (creds.provider === "gmail") fromEmail = creds.email || fromEmail;
     } catch {
       return NextResponse.json({ ok: false, error: "Saved provider credentials could not be read. Re-save them in Settings." }, { status: 502 });
     }
   }
 
+  // Postal footer (CAN-SPAM): every bulk mail carries the sender's
+  // postal address. Platform mail uses the platform address env or
+  // the user's saved address. Missing address = plain refusal, never
+  // a footer-less send.
+  const blob = settingsBlob(settings);
+  const postalAddress = String(
+    (isPlatform ? process.env.PLATFORM_POSTAL_ADDRESS || "" : "") ||
+    (typeof blob.postalAddress === "string" ? blob.postalAddress : ""),
+  ).trim();
+  if (!postalAddress) {
+    return NextResponse.json(
+      { ok: false, error: "Add your postal address in Bulk Email settings first — every bulk email must carry it in the footer (legal requirement)." },
+      { status: 400 },
+    );
+  }
   const body = await req.json().catch(() => ({}));
   let campaignId = String(body.campaignId || "");
   let queued: { id: string; email: string; token: string }[] = [];
@@ -138,6 +142,9 @@ export async function POST(req: Request) {
     const newAttachments: Attachment[] = Array.isArray(body.attachments) ? body.attachments.slice(0, 3) : [];
     let attachBytes = 0;
     for (const a of newAttachments) {
+      if (!attachmentAllowed(String(a?.name || ""))) {
+        return NextResponse.json({ ok: false, error: `Attachment type not allowed: ${String(a?.name || "file")}. Use PDF, images, or Office documents (no executables, scripts, HTML, or macro files).` }, { status: 400 });
+      }
       const content = String(a?.content || "");
       attachBytes += Math.floor((content.length * 3) / 4);
       if (attachBytes > MAX_ATTACH_BYTES) {
@@ -221,12 +228,17 @@ export async function POST(req: Request) {
     .eq("user_id", auth.user.id)
     .eq("status", "sent")
     .gte("created_at", today);
-  const budget = Math.max(0, (DAILY_CAPS[isPlatform ? "platform" : settings.provider] ?? 300) - (sentToday || 0));
+  const budget = Math.max(0, (DAILY_CAPS[isPlatform ? "platform" : creds.provider] ?? 300) - (sentToday || 0));
   // Attachments come from the request on both paths (new + resume).
   const attachments: Attachment[] = Array.isArray(body.attachments) ? (body.attachments as Attachment[]).slice(0, 3) : [];
   {
     let total = 0;
-    for (const a of attachments) total += Math.floor((String(a?.content || "").length * 3) / 4);
+    for (const a of attachments) {
+      if (!attachmentAllowed(String(a?.name || ""))) {
+        return NextResponse.json({ ok: false, error: `Attachment type not allowed: ${String(a?.name || "file")}.` }, { status: 400 });
+      }
+      total += Math.floor((String(a?.content || "").length * 3) / 4);
+    }
     if (total > MAX_ATTACH_BYTES) {
       return NextResponse.json({ ok: false, error: "Attachments total over 2 MB." }, { status: 400 });
     }
@@ -250,17 +262,28 @@ export async function POST(req: Request) {
 
   let sent = 0;
   let failed = 0;
+  const meta = (body.recipientMeta && typeof body.recipientMeta === "object")
+    ? body.recipientMeta as Record<string, { name?: string; company?: string }>
+    : {};
+  const personalize = (tpl: string, email: string) => {
+    const m = meta[email] || {};
+    const name = String(m.name || email.split("@")[0].replace(/[._-]+/g, " ")).trim();
+    return tpl
+      .replace(/\{\{\s*name\s*\}\}/gi, name)
+      .replace(/\{\{\s*company\s*\}\}/gi, String(m.company || ""))
+      .replace(/\{\{\s*email\s*\}\}/gi, email);
+  };
   const sendOneTo = async (r: { id: string; email: string; token: string }) => {
-    const html = rewriteLinks(buildHtml({ template, bodyHtml, token: r.token, senderName: fromName }), r.token);
+    const html = rewriteLinks(buildHtml({ template, bodyHtml: personalize(bodyHtml, r.email), token: r.token, senderName: fromName, postalAddress }), r.token);
     try {
       await sendOne(creds, {
         fromName,
         fromEmail,
         replyTo,
         to: r.email,
-        subject,
+        subject: personalize(subject, r.email),
         html,
-        text,
+        text: personalize(text, r.email),
         attachments,
       });
       await admin.from("email_recipients").update({ status: "sent" }).eq("id", r.id);

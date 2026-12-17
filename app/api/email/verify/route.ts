@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireProUser } from "@/lib/email/guard";
 import { extractEmails, verifyEmails } from "@/lib/email/extract";
 import { getBlocklist, isBlocked } from "@/lib/engine/blocklist";
+import { isDisposableEmail } from "@/lib/auth/disposable";
 
 // Filter + verify a pasted/uploaded list BEFORE sending: returns which
 // addresses are real (MX record present) and which are dead. Caps at
@@ -18,11 +19,14 @@ export async function POST(req: Request) {
   if ("status" in auth) return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
   const body = await req.json().catch(() => ({}));
   const raw = Array.isArray(body.emails) ? body.emails.join("\n") : String(body.text || "");
-  const emails = extractEmails(raw).slice(0, 200);
+  const all = extractEmails(raw);
+  const emails = all.slice(0, 1000);
   if (!emails.length) {
-    return NextResponse.json({ ok: true, data: { results: [], valid: [], invalid: [], blocked: [] } });
+    return NextResponse.json({ ok: true, data: { results: [], valid: [], invalid: [], blocked: [], disposable: [], totalFound: 0, notChecked: 0 } });
   }
-  const results = await verifyEmails(emails);
+  const disposable = emails.filter((e) => isDisposableEmail(e));
+  const disposableSet = new Set(disposable);
+  const results = await verifyEmails(emails.filter((e) => !disposableSet.has(e)));
   const blocklist = await getBlocklist();
   const blockedSet = new Set(
     results.filter((r) => isBlocked({ email: r.email }, blocklist)).map((r) => r.email),
@@ -34,6 +38,9 @@ export async function POST(req: Request) {
       valid: results.filter((r) => r.mx && !blockedSet.has(r.email)).map((r) => r.email),
       invalid: results.filter((r) => !r.mx && !blockedSet.has(r.email)).map((r) => r.email),
       blocked: [...blockedSet],
+      disposable,
+      totalFound: all.length,
+      notChecked: Math.max(0, all.length - emails.length),
     },
   });
 }

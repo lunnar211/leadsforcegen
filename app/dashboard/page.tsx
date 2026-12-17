@@ -100,7 +100,7 @@ export default function Dashboard() {
   const [usage, setUsage] = useState<UsageState | null>(null);
   const [signedOut, setSignedOut] = useState(false);
   const [authKnown, setAuthKnown] = useState(false);
-  const [form, setForm] = useState({ industry: "", location: "", size: "11-50", keywords: "" });
+  const [form, setForm] = useState({ industry: "", location: "", size: "11-50", keywords: "", count: "30" });
   const [country, setCountry] = useState("");
   const [area, setArea] = useState("");
   // Country + area compose the searched location ("Kathmandu, Nepal"):
@@ -538,6 +538,18 @@ export default function Dashboard() {
               <select id="f-size" className="input" value={form.size} onChange={set("size")}>
                 <option>1-10</option><option>11-50</option><option>51-200</option><option>201-1000</option><option>1000+</option>
               </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="f-count">How many leads?</label>
+              <select id="f-count" className="input" value={form.count} onChange={set("count")}>
+                <option value="10">10 leads</option>
+                <option value="30">30 leads</option>
+                <option value="50">50 leads (Pro)</option>
+                <option value="100">100 leads (Pro, deep search)</option>
+                <option value="200">200 leads (Pro, deep search)</option>
+                <option value="300">300 leads (Pro, deep search)</option>
+              </select>
+              <p className="mt-1 text-xs text-muted">Deep search checks the stored database, map listings across major cities, and official search APIs. Free plan: 30 leads/day. Pro: up to 300 per search. If fewer verified listings exist, you get the honest count found.</p>
             </div>
             <div>
               <label className="label" htmlFor="f-keywords">Keywords <span className="font-normal text-muted">(optional)</span></label>

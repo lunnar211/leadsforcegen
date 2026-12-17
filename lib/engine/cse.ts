@@ -1,5 +1,6 @@
 import "server-only";
 import { isAggregatorUrl, isBlockedUrl } from "@/lib/sources/policy";
+import { csePagePlan } from "./deepSearch.ts";
 
 // Discovery booster: Google Programmable Search (Custom Search JSON API)
 // — the operator-powered search ("dorking": inurl:, intitle:, site:) done
@@ -55,34 +56,57 @@ function cleanName(title: string, host: string): string {
   return t.slice(0, 90);
 }
 
+
 export async function discoverViaCse(niche: string, location: string, limit: number): Promise<CseCandidate[]> {
   if (!cseConfigured()) return [];
-  const cacheKey = `${niche}|${location}`.toLowerCase();
+  const cacheKey = `${niche}|${location}|${Math.min(limit, 100)}`.toLowerCase();
   const hit = memCache.get(cacheKey);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.rows.slice(0, limit);
 
   const today = new Date().toISOString().slice(0, 10);
   if (dayKey !== today) { dayKey = today; dayCount = 0; }
-  if (dayCount >= DAILY_CALL_CAP) return [];
-  dayCount += 1;
 
-  // Operator query: prefer the business's own contact pages — they both
-  // prove it's a real operating business and feed the extractor.
-  const q = `${niche} ${location} (inurl:contact OR intitle:contact OR "contact us")`;
-  const url = `https://www.googleapis.com/customsearch/v1?key=${encodeURIComponent(process.env.GOOGLE_CSE_API_KEY!)}&cx=${encodeURIComponent(process.env.GOOGLE_CSE_CX!)}&q=${encodeURIComponent(q)}&num=10`;
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { items?: { title?: string; link?: string }[] };
-    const out = parseSearchResults(
-      (data.items || []).map((i) => ({ title: i.title || "", link: i.link || "" })),
-      "Google Programmable Search (official API)",
-    );
-    memCache.set(cacheKey, { at: Date.now(), rows: out });
-    return out.slice(0, limit);
-  } catch {
-    return [];
+  // Operator queries: prefer the business's own contact pages — they
+  // both prove it's a real operating business and feed the extractor.
+  // Variants widen recall for deep requests (different phrasings rank
+  // different company sites); pagination walks each variant's pages.
+  const queries = [
+    `${niche} ${location} (inurl:contact OR intitle:contact OR "contact us")`,
+    `${niche} companies in ${location}`,
+    `${niche} ${location} contact email`,
+  ];
+  const plan = csePagePlan(limit);
+  const out: CseCandidate[] = [];
+  const seenHosts = new Set<string>();
+  let calls = 0;
+  outer: for (let page = 0; page < 10; page++) {
+    for (let v = 0; v < plan.variants; v++) {
+      if (out.length >= limit || calls >= plan.maxCalls) break outer;
+      if (dayCount >= DAILY_CALL_CAP) break outer;
+      dayCount += 1;
+      calls += 1;
+      const start = page * 10 + 1;
+      const url = `https://www.googleapis.com/customsearch/v1?key=${encodeURIComponent(process.env.GOOGLE_CSE_API_KEY!)}&cx=${encodeURIComponent(process.env.GOOGLE_CSE_CX!)}&q=${encodeURIComponent(queries[v])}&num=10&start=${start}`;
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+        if (!res.ok) continue;
+        const data = (await res.json()) as { items?: { title?: string; link?: string }[] };
+        const rows = parseSearchResults(
+          (data.items || []).map((i) => ({ title: i.title || "", link: i.link || "" })),
+          "Google Programmable Search (official API)",
+        );
+        for (const r of rows) {
+          const host = r.website.replace(/^https?:\/\//, "").toLowerCase();
+          if (seenHosts.has(host)) continue;
+          seenHosts.add(host);
+          out.push(r);
+        }
+        if (!data.items?.length) continue;
+      } catch { /* one failed page never kills discovery */ }
+    }
   }
+  memCache.set(cacheKey, { at: Date.now(), rows: out });
+  return out.slice(0, limit);
 }
 
 // Shared result filter for every official search-API leg: own business
@@ -111,29 +135,42 @@ const braveCache = new Map<string, { at: number; rows: CseCandidate[] }>();
 
 export async function discoverViaBrave(niche: string, location: string, limit: number): Promise<CseCandidate[]> {
   if (!braveConfigured()) return [];
-  const cacheKey = `${niche}|${location}`.toLowerCase();
+  const cacheKey = `${niche}|${location}|${Math.min(limit, 100)}`.toLowerCase();
   const hit = braveCache.get(cacheKey);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.rows.slice(0, limit);
-  const q = `${niche} ${location} contact`;
-  try {
-    const res = await fetch(
-      `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=10&safesearch=moderate`,
-      {
-        headers: { "X-Subscription-Token": process.env.BRAVE_SEARCH_API_KEY!, Accept: "application/json" },
-        signal: AbortSignal.timeout(6000),
-      },
-    );
-    if (!res.ok) return [];
-    const data = (await res.json()) as { web?: { results?: { title?: string; url?: string }[] } };
-    const out = parseSearchResults(
-      (data.web?.results || []).map((r) => ({ title: r.title || "", link: r.url || "" })),
-      "Brave Search (official API)",
-    );
-    braveCache.set(cacheKey, { at: Date.now(), rows: out });
-    return out.slice(0, limit);
-  } catch {
-    return [];
+  // Deep pagination (2026-12-17): count=20 per page, offset walks up
+  // to 5 pages (=100 candidates) for deep requests; small requests
+  // stay a single call. Official API only, never HTML scraping.
+  const maxPages = limit <= 20 ? 1 : Math.min(5, Math.ceil(limit / 20));
+  const out: CseCandidate[] = [];
+  const seenHosts = new Set<string>();
+  for (let page = 0; page < maxPages && out.length < limit; page++) {
+    const q = `${niche} ${location} contact`;
+    try {
+      const res = await fetch(
+        `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=20&offset=${page}&safesearch=moderate`,
+        {
+          headers: { "X-Subscription-Token": process.env.BRAVE_SEARCH_API_KEY!, Accept: "application/json" },
+          signal: AbortSignal.timeout(6000),
+        },
+      );
+      if (!res.ok) break;
+      const data = (await res.json()) as { web?: { results?: { title?: string; url?: string }[] } };
+      const rows = parseSearchResults(
+        (data.web?.results || []).map((r) => ({ title: r.title || "", link: r.url || "" })),
+        "Brave Search (official API)",
+      );
+      for (const r of rows) {
+        const host = r.website.replace(/^https?:\/\//, "").toLowerCase();
+        if (seenHosts.has(host)) continue;
+        seenHosts.add(host);
+        out.push(r);
+      }
+      if (!data.web?.results?.length) break;
+    } catch { break; }
   }
+  braveCache.set(cacheKey, { at: Date.now(), rows: out });
+  return out.slice(0, limit);
 }
 
 // Both official search-API legs in parallel, deduped by host. Either

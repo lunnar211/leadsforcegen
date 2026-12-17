@@ -46,11 +46,14 @@ async function domainHasMx(email: string): Promise<boolean> {
 export async function verifyEmails(
   emails: string[],
 ): Promise<{ email: string; mx: boolean }[]> {
-  const out: { email: string; mx: boolean }[] = [];
-  for (let i = 0; i < emails.length; i += 8) {
-    const batch = emails.slice(i, i + 8);
-    const results = await Promise.all(batch.map(async (email) => ({ email, mx: await domainHasMx(email) })));
-    out.push(...results);
+  // MX is per-DOMAIN: a 1,000-address list usually has far fewer
+  // domains, so resolve each domain once (2026-12-17 deep verify).
+  const domains = [...new Set(emails.map((e) => e.split("@")[1] || ""))];
+  const mxByDomain = new Map<string, boolean>();
+  for (let i = 0; i < domains.length; i += 16) {
+    const batch = domains.slice(i, i + 16);
+    const results = await Promise.all(batch.map(async (d) => ({ d, mx: await domainHasMx(`x@${d}`) })));
+    for (const r of results) mxByDomain.set(r.d, r.mx);
   }
-  return out;
+  return emails.map((email) => ({ email, mx: mxByDomain.get(email.split("@")[1] || "") ?? false }));
 }

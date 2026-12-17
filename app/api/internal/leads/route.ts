@@ -69,7 +69,7 @@ export async function POST(req: Request) {
     );
   }
   const limitRaw = Number(body.limit);
-  const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(50, Math.floor(limitRaw))) : 20;
+  const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(300, Math.floor(limitRaw))) : 20;
 
   try {
     const t0 = Date.now();

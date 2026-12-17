@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
 
-type Settings = { provider: string; senderName: string; senderEmail: string; webhookUrl: string | null; keySet: boolean; replyTo: string | null };
+type Settings = { provider: string; senderName: string; senderEmail: string; webhookUrl: string | null; keySet: boolean; replyTo: string | null; postalAddress?: string; googleContacts?: boolean };
 type Campaign = { id: string; subject: string; template: string; status: string; total: number; sent: number; failed: number; opened: number; clicked: number; unsubscribed: number; created_at: string; auto_drain?: boolean };
 type RecipientRow = { email: string; status: string; opened_at: string | null; clicked_at: string | null; unsubscribed_at: string | null; error: string | null };
 
@@ -72,6 +72,10 @@ export default function BulkEmail() {
   // when /api/email/platform says the owner's address + key are set.
   // The address and key themselves never reach the browser.
   const [platformAvailable, setPlatformAvailable] = useState(false);
+  const [googleConfigured, setGoogleConfigured] = useState(false);
+  const [postalAddress, setPostalAddress] = useState("");
+  const [wantContacts, setWantContacts] = useState(false);
+  const [googleMsg, setGoogleMsg] = useState("");
   const [replyTo, setReplyTo] = useState("");
   const [webhookUrl, setWebhookUrl] = useState("");
   const [saveMsg, setSaveMsg] = useState("");
@@ -81,7 +85,7 @@ export default function BulkEmail() {
   const [message, setMessage] = useState("");
   const [paste, setPaste] = useState("");
   const [extracted, setExtracted] = useState<string[]>([]);
-  const [verified, setVerified] = useState<{ valid: string[]; invalid: string[]; blocked: string[] } | null>(null);
+  const [verified, setVerified] = useState<{ valid: string[]; invalid: string[]; blocked: string[]; disposable: string[]; notChecked: number } | null>(null);
   const [attachments, setAttachments] = useState<{ name: string; content: string; type: string }[]>([]);
   const [attachErr, setAttachErr] = useState("");
   // Auto-drain is opt-in per campaign (default off) and text-only.
@@ -114,6 +118,7 @@ export default function BulkEmail() {
   const [uploadMsg, setUploadMsg] = useState("");
   const [uploadErr, setUploadErr] = useState("");
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const verifyRef = useRef<() => Promise<void>>(async () => {});
 
   const headers = useCallback(async (): Promise<Record<string, string>> => {
     if (!supabase) return {};
@@ -133,10 +138,11 @@ export default function BulkEmail() {
       setSenderName(s.data.senderName);
       setSenderEmail(s.data.senderEmail);
       setReplyTo(s.data.replyTo || "");
+      setPostalAddress(s.data.postalAddress || "");
       setWebhookUrl(s.data.webhookUrl || "");
     }
     const p = await fetch("/api/email/platform", { headers: h }).then((r) => r.json()).catch(() => ({}));
-    if (p.ok && p.data) setPlatformAvailable(!!p.data.available);
+    if (p.ok && p.data) { setPlatformAvailable(!!p.data.available); setGoogleConfigured(!!p.data.googleConfigured); }
     const c = await fetch("/api/email/campaigns", { headers: h }).then((r) => r.json()).catch(() => ({}));
     if (c.ok) setCampaigns(c.data as Campaign[]);
     setPlanLoaded(true);
@@ -144,12 +150,16 @@ export default function BulkEmail() {
 
   useEffect(() => {
     (async () => { await load(); })();
+    const g = new URLSearchParams(window.location.search).get("google");
+    if (g === "connected") setGoogleMsg("Google account connected. Send a test email to yourself below, then upload your list.");
+    else if (g === "expired") setGoogleMsg("That Google connect link expired — tap Connect Google account again.");
+    else if (g === "error") setGoogleMsg("Google connect did not finish. Try again, or use Brevo/platform below.");
   }, [load]);
 
   async function saveSettings() {
     setSaveMsg("");
     const h = await headers();
-    const payload: Record<string, unknown> = { provider: prov, senderName, senderEmail, webhookUrl };
+    const payload: Record<string, unknown> = { provider: prov, senderName, senderEmail, webhookUrl, postalAddress };
     if (prov === "platform") { payload.senderEmail = ""; payload.replyTo = replyTo; }
     else if (prov === "smtp") { payload.host = smtp.host; payload.port = smtp.port; payload.user = smtp.user; payload.pass = smtp.pass; }
     else payload.apiKey = apiKey;
@@ -176,7 +186,11 @@ export default function BulkEmail() {
   function onCsvFile(f: File | undefined) {
     if (!f) return;
     const reader = new FileReader();
-    reader.onload = () => setPaste((p) => (p ? p + "\n" : "") + String(reader.result || ""));
+    reader.onload = () => {
+      setPaste((p) => (p ? p + "\n" : "") + String(reader.result || ""));
+      setUploadMsg(`Loaded ${f.name} — verifying automatically…`);
+      setTimeout(() => void verifyRef.current(), 300);
+    };
     reader.readAsText(f);
   }
 
@@ -243,13 +257,14 @@ export default function BulkEmail() {
     else onCsvFile(f);
   }
 
+  verifyRef.current = verify;
   async function verify() {
     const list = extract(paste);
     setExtracted(list);
-    if (!list.length) { setVerified({ valid: [], invalid: [], blocked: [] }); return; }
+    if (!list.length) { setVerified({ valid: [], invalid: [], blocked: [], disposable: [], notChecked: 0 }); return; }
     const h = await headers();
     const r = await fetch("/api/email/verify", { method: "POST", headers: { ...h, "Content-Type": "application/json" }, body: JSON.stringify({ emails: list }) }).then((x) => x.json()).catch(() => ({}));
-    if (r.ok) setVerified({ valid: r.data.valid as string[], invalid: r.data.invalid as string[], blocked: (r.data.blocked as string[] | undefined) ?? [] });
+    if (r.ok) setVerified({ valid: r.data.valid as string[], invalid: r.data.invalid as string[], blocked: (r.data.blocked as string[] | undefined) ?? [], disposable: (r.data.disposable as string[] | undefined) ?? [], notChecked: Number(r.data.notChecked || 0) });
   }
 
   // Download ONLY the verified-valid set, generated client-side from the
@@ -269,6 +284,41 @@ export default function BulkEmail() {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  }
+
+  function downloadInvalid() {
+    if (!verified) return;
+    const rows = [
+      ...verified.invalid.map((e) => `${e},no mail server`),
+      ...verified.disposable.map((e) => `${e},disposable/temp address`),
+      ...verified.blocked.map((e) => `${e},unsubscribed/blocked`),
+    ];
+    if (!rows.length) return;
+    const blob = new Blob([`email,reason\n${rows.join("\n")}\n`], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "invalid-emails.csv";
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function connectGoogle() {
+    setGoogleMsg("");
+    const h = await headers();
+    const r = await fetch("/api/email/google/start", { method: "POST", headers: { ...h, "Content-Type": "application/json" }, body: JSON.stringify({ contacts: wantContacts }) }).then((x) => x.json()).catch(() => ({}));
+    if (r.ok && r.data?.url) window.location.href = r.data.url as string;
+    else setGoogleMsg(r.error || "Google connect could not start.");
+  }
+
+  async function importGoogleContacts() {
+    setGoogleMsg("Importing your Google Contacts…");
+    const h = await headers();
+    const r = await fetch("/api/email/google/contacts", { method: "POST", headers: h }).then((x) => x.json()).catch(() => ({}));
+    if (r.ok && Array.isArray(r.data?.emails)) {
+      setPaste((p) => (p ? p + "\n" : "") + (r.data.emails as string[]).join("\n"));
+      setGoogleMsg(`Imported ${r.data.count} contact emails — verifying automatically…`);
+      setTimeout(() => void verifyRef.current(), 300);
+    } else setGoogleMsg(r.error || "Contacts import failed.");
   }
 
   async function onAttach(files: FileList | null) {
@@ -435,7 +485,7 @@ export default function BulkEmail() {
   // malformed tokens never entered "found", so they are reported separately.
   const dropStats = extracted.length > 0 ? pasteStats(paste) : { duplicates: 0, malformed: 0 };
   const shapeDropped = verified ? extracted.filter((e) => !serverShapeOk(e)).length : 0;
-  const notChecked = verified ? Math.max(0, extracted.length - verified.valid.length - verified.invalid.length - verified.blocked.length - shapeDropped) : 0;
+  const notChecked = verified ? verified.notChecked : 0;
 
   return (
     <main className="mx-auto w-full max-w-[900px] px-4 py-6 sm:py-10">
@@ -444,11 +494,46 @@ export default function BulkEmail() {
       <p className="mt-2 text-sm text-muted">Why a provider at all? Email has to leave from a real mail server — there is no free keyless sender. A shared keyless server would get blacklisted within days and nobody&apos;s mail would arrive, so every mail here goes out through your own free provider account instead. This panel itself charges nothing per email: the daily ceiling is your provider&apos;s free tier (Gmail SMTP 500/day, Brevo 300/day, Resend 100/day). One Send click sends the whole list in automatic batches within your provider&apos;s daily cap — no Resume taps needed. A list bigger than one day&apos;s ceiling leaves the rest queued past the cap: Resume them tomorrow, or tick Auto-drain at compose time and the queue continues automatically each day instead — still never above your provider&apos;s daily cap. If the LeadsForceGen platform sender is offered above, it sends from the site&apos;s own verified address instead — same unsubscribe footer, same Brevo 300/day cap.</p>
 
       <section className="card mt-6 space-y-4 p-4 sm:p-5" aria-label="Provider settings">
-        <h2 className="text-xl font-bold">1. Your sending provider (free)</h2>
+        <h2 className="text-xl font-bold">Step 1 — Connect your sender</h2>
+        <div className="rounded-lg border border-border p-4 space-y-3">
+          <p className="font-medium">Easiest: connect your own Google account</p>
+          <p className="text-sm text-muted">One tap, no app password. Mail sends from your Gmail address through Google&apos;s official API. Google&apos;s own limit is about 500 recipients/day on consumer Gmail (Workspace is higher) — anything over today&apos;s limit stays queued and continues tomorrow with Auto-drain, or switch to the platform sender for more volume. Nobody else can send from your account.</p>
+          {settings?.provider === "gmail" ? (
+            <p className="text-sm">Connected: <span className="font-medium">{settings.senderEmail}</span>{settings.googleContacts ? " · Google Contacts import allowed" : ""}</p>
+          ) : null}
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={wantContacts} onChange={(e) => setWantContacts(e.target.checked)} />
+            <span>Also allow importing my Google Contacts (optional — Google will ask you separately)</span>
+          </label>
+          <div className="flex flex-wrap gap-3">
+            <button type="button" className="btn-primary" onClick={() => void connectGoogle()}>
+              {settings?.provider === "gmail" ? "Reconnect Google account" : "Connect Google account"}
+            </button>
+            {settings?.provider === "gmail" && settings.googleContacts && (
+              <button type="button" className="btn-ghost" onClick={() => void importGoogleContacts()}>Import my Google Contacts</button>
+            )}
+          </div>
+          {googleMsg && <p className="text-sm text-muted" role="status">{googleMsg}</p>}
+          {!googleConfigured && (
+            <div className="rounded-lg border border-border p-3 text-sm">
+              <p className="font-medium">Site owner setup needed once (Google keys not in Vercel yet)</p>
+              <ol className="mt-2 list-decimal space-y-1 pl-5">
+                <li>Google Cloud Console → create/select project → enable Gmail API and People API.</li>
+                <li>OAuth consent screen: External, add scopes gmail.send (+ contacts.readonly for import). Until Google verifies the app, only test users you add can connect.</li>
+                <li>Credentials → OAuth client ID (Web) → redirect URI: https://leadsforcegen.vercel.app/api/email/google/callback</li>
+                <li>Vercel → LeadsForceGen → Settings → Environment Variables: GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET (Production), then redeploy.</li>
+                <li>For platform sending also set PLATFORM_SENDER_EMAIL, PLATFORM_BREVO_API_KEY and PLATFORM_POSTAL_ADDRESS.</li>
+              </ol>
+              <p className="mt-2 text-muted">Until then Brevo / platform / SMTP below still work.</p>
+            </div>
+          )}
+        </div>
+        <p className="text-sm font-medium">Or use another sender:</p>
         <div>
           <label className="label" htmlFor="be-prov">Provider</label>
           <select id="be-prov" className="input" value={prov} onChange={(e) => setProv(e.target.value)}>
-            <option value="smtp">Gmail — no API key needed (SMTP, 500/day free)</option>
+            <option value="gmail">My connected Google account (Gmail API, ~500/day)</option>
+            <option value="smtp">Gmail app password (SMTP, 500/day free)</option>
             <option value="brevo">Brevo — API key needed (300/day free)</option>
             <option value="resend">Resend — API key needed (100/day free)</option>
             {platformAvailable && <option value="platform">LeadsForceGen platform sender (no setup on your side)</option>}
@@ -457,7 +542,9 @@ export default function BulkEmail() {
             <p className="mt-2 text-sm text-danger">The platform sender is currently unavailable on the server — pick another provider until the site owner configures it.</p>
           )}
         </div>
-        {prov === "platform" ? (
+        {prov === "gmail" ? (
+          <p className="text-sm text-muted">Sending as your connected Google account{settings?.senderEmail ? ` (${settings.senderEmail})` : ""}. Use the Connect button above to connect or reconnect. Save below only updates your sender name and postal address — your Google token is never shown here.</p>
+        ) : prov === "platform" ? (
           <div className="space-y-4">
             <p className="text-sm text-muted">Mail sent with this option comes from the LeadsForceGen platform address — not from your personal address. No setup on your side: the platform address is verified by the site owner, and every mail still carries the unsubscribe footer. Replies go to your Reply-To address below, or to the platform address if you leave it blank. It needs no Gmail password or app password.</p>
             <div><label className="label" htmlFor="be-replyto">Reply-To email <span className="font-normal text-muted">(optional)</span></label><input id="be-replyto" className="input" placeholder="you@example.com" value={replyTo} onChange={(e) => setReplyTo(e.target.value)} /></div>
@@ -498,6 +585,7 @@ export default function BulkEmail() {
           <div><label className="label" htmlFor="be-sname">Sender name</label><input id="be-sname" className="input" value={senderName} onChange={(e) => setSenderName(e.target.value)} /></div>
           {prov !== "platform" && <div><label className="label" htmlFor="be-semail">Sender email</label><input id="be-semail" className="input" value={senderEmail} onChange={(e) => setSenderEmail(e.target.value)} /></div>}
         </div>
+        <div><label className="label" htmlFor="be-postal">Your postal address <span className="font-normal text-muted">(required — shown in every email footer, legal requirement)</span></label><input id="be-postal" className="input" placeholder="Business name, street, city, country" value={postalAddress} onChange={(e) => setPostalAddress(e.target.value)} /></div>
         <div><label className="label" htmlFor="be-hook">Webhook URL <span className="font-normal text-muted">(optional — gets sent/opened/clicked/unsubscribed events)</span></label><input id="be-hook" className="input" placeholder="https://your-site.com/hooks/email" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} /></div>
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" className="btn-primary" onClick={() => void saveSettings()}>Save settings</button>
@@ -511,13 +599,22 @@ export default function BulkEmail() {
       </section>
 
       <section className="card mt-6 space-y-4 p-4 sm:p-5" aria-label="Compose campaign">
-        <h2 className="text-xl font-bold">2. Compose</h2>
+        <h2 className="text-xl font-bold">Step 3 — Write your message</h2>
         <div><label className="label" htmlFor="be-tpl">Template</label><select id="be-tpl" className="input" value={template} onChange={(e) => setTemplate(e.target.value)}><option value="simple">Simple</option><option value="announcement">Announcement</option><option value="offer">Offer</option></select></div>
         <div><label className="label" htmlFor="be-subj">Subject</label><input id="be-subj" className="input" value={subject} onChange={(e) => setSubject(e.target.value)} /></div>
-        <div><label className="label" htmlFor="be-msg">Message</label><textarea id="be-msg" className="input min-h-[160px]" placeholder="Write your message. Links become clickable and tracked automatically." value={message} onChange={(e) => setMessage(e.target.value)} /></div>
+        <div><label className="label" htmlFor="be-msg">Message</label><textarea id="be-msg" className="input min-h-[160px]" placeholder="Write your message. Links become clickable and tracked automatically." value={message} onChange={(e) => setMessage(e.target.value)} />
+        <p className="mt-1 text-xs text-muted">Personalize with {"{{name}}"}, {"{{company}}"} and {"{{email}}"} — filled per recipient at send time.</p></div>
+        {(subject || message) && (
+          <div className="rounded-lg border border-border p-4">
+            <p className="text-xs font-medium text-muted">Preview</p>
+            <p className="mt-1 font-semibold">{subject || "(no subject)"}</p>
+            <div className="mt-2 text-sm whitespace-pre-wrap">{message}</div>
+            <p className="mt-3 border-t border-border pt-2 text-xs text-muted">You received this email from {senderName || "you"}. Unsubscribe link and your postal address are added automatically to every mail.</p>
+          </div>
+        )}
         <div>
-          <label className="label" htmlFor="be-files">Attachments <span className="font-normal text-muted">(up to 3 files, 2 MB total — like Gmail)</span></label>
-          <input id="be-files" className="input" type="file" multiple onChange={(e) => void onAttach(e.target.files)} />
+          <label className="label" htmlFor="be-files">Attachments <span className="font-normal text-muted">(up to 3 files, 2 MB total; PDF/images/Office documents only — no executables or macro files)</span></label>
+          <input id="be-files" className="input" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods" onChange={(e) => void onAttach(e.target.files)} />
           {attachErr && <p className="field-error">{attachErr}</p>}
           {attachments.length > 0 && <p className="mt-1 text-xs text-muted">{attachments.map((a) => a.name).join(", ")}</p>}
         </div>
@@ -535,7 +632,7 @@ export default function BulkEmail() {
       </section>
 
       <section className="card mt-6 space-y-4 p-4 sm:p-5" aria-label="Recipients">
-        <h2 className="text-xl font-bold">3. Recipients — paste or upload</h2>
+        <h2 className="text-xl font-bold">Step 2 — Your list: upload, then auto-verify</h2>
         <div>
           <label className="label" htmlFor="be-paste">Paste emails (any text — only email addresses are kept)</label>
           <textarea id="be-paste" className="input min-h-[120px]" placeholder={"anna@example.com, ben@example.com\n…or paste a whole list"} value={paste} onChange={(e) => setPaste(e.target.value)} />
@@ -554,9 +651,10 @@ export default function BulkEmail() {
               <>
                 <p>Valid (mail server exists): {verified.valid.length}</p>
                 <p>Dead (no mail server): {verified.invalid.length}</p>
+                {verified.disposable.length > 0 && <p>Disposable/temp addresses (removed): {verified.disposable.length}</p>}
                 {verified.blocked.length > 0 && <p>Blocked (blocked via unsubscribe — can never be mailed): {verified.blocked.length}</p>}
                 {shapeDropped > 0 && <p>Not checked (failed the server&apos;s stricter shape check): {shapeDropped}</p>}
-                {notChecked > 0 && <p>Not checked (over the 200-per-check limit — check the rest in a smaller batch, or send only the verified set): {notChecked}</p>}
+                {notChecked > 0 && <p>Not checked (over the 1,000-per-check limit — check the rest in a smaller batch, or send only the verified set): {notChecked}</p>}
               </>
             )}
             {(dropStats.duplicates > 0 || dropStats.malformed > 0) && (
@@ -571,6 +669,9 @@ export default function BulkEmail() {
           <div className="flex flex-wrap gap-3">
             <button type="button" className="btn-ghost flex-1 sm:flex-none" disabled={verified.valid.length === 0} onClick={() => downloadVerified("csv")}>
               Download verified (CSV{verified.valid.length > 0 ? `, ${verified.valid.length}` : ""})
+            </button>
+            <button type="button" className="btn-ghost flex-1 sm:flex-none" disabled={verified.invalid.length + verified.disposable.length + verified.blocked.length === 0} onClick={() => downloadInvalid()}>
+              Download invalid rows (CSV)
             </button>
             <button type="button" className="btn-ghost flex-1 sm:flex-none" disabled={verified.valid.length === 0} onClick={() => downloadVerified("txt")}>
               Download verified (TXT{verified.valid.length > 0 ? `, ${verified.valid.length}` : ""})
@@ -617,7 +718,7 @@ export default function BulkEmail() {
       </section>
 
       <section className="card mt-6 space-y-4 p-4 sm:p-5" aria-label="Campaigns">
-        <h2 className="text-xl font-bold">4. Campaigns — who saw it, who clicked it</h2>
+        <h2 className="text-xl font-bold">Campaigns — progress and report</h2>
         {campaigns.length === 0 && <p className="text-sm text-muted">No campaigns yet.</p>}
         {campaigns.map((c) => (
           <div key={c.id} className="rounded-lg border border-border p-3">

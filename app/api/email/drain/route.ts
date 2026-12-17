@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { serviceClient, getUsage } from "@/lib/quota";
-import { loadSettings, decryptCreds } from "@/lib/email/guard";
+import { loadSettings, decryptCreds, settingsBlob } from "@/lib/email/guard";
 import { decryptSecret } from "@/lib/email/crypto";
 import { buildHtml, rewriteLinks, sendOne, fireWebhook, type ProviderCreds } from "@/lib/email/providers";
 import { getBlocklist, isBlocked } from "@/lib/engine/blocklist";
@@ -169,7 +169,7 @@ export async function GET(req: Request) {
     let budget = await budgetFor(camp.user_id, settings.provider);
     const todo = sendable.slice(0, budget);
     const sendOneTo = async (r: QueuedRow) => {
-      const html = rewriteLinks(buildHtml({ template: camp.template, bodyHtml, token: r.token, senderName: settings.senderName }), r.token);
+      const html = rewriteLinks(buildHtml({ template: camp.template, bodyHtml, token: r.token, senderName: settings.senderName, postalAddress: String(settingsBlob(settings).postalAddress || "") }), r.token);
       try {
         await sendOne(creds, {
           fromName: settings.senderName,

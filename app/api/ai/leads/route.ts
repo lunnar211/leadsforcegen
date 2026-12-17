@@ -17,8 +17,8 @@ function quotaExceededMsg(limit: number, plan: string): string {
 
 const LEAD_SCHEMA_HINT = "Return JSON: {\"leads\":[{company,industry,location,size,website,description,score}]}";
 
-function mapAiLeads(raw: Record<string, unknown>[], body: Record<string, string>): Lead[] {
-  return raw.slice(0, 10).map((l) => ({
+function mapAiLeads(raw: Record<string, unknown>[], body: Record<string, string>, count = 10): Lead[] {
+  return raw.slice(0, count).map((l) => ({
     company: String(l.company || "Unknown company"),
     industry: String(l.industry || body.industry || ""),
     location: String(l.location || body.location || ""),
@@ -35,15 +35,15 @@ function mapAiLeads(raw: Record<string, unknown>[], body: Record<string, string>
 // contacts. With no OPENROUTER_API_KEY set, the OpenRouter step
 // returns null and the chain behaves exactly as it did before
 // OpenRouter existed.
-async function aiLeads(body: Record<string, string>): Promise<{ leads: Lead[]; source: string } | null> {
+async function aiLeads(body: Record<string, string>, count = 10): Promise<{ leads: Lead[]; source: string } | null> {
   const gen = await generateAiLeads(
-    `You generate company-level B2B prospect ideas as JSON. Never invent personal phone numbers or personal email addresses of real people. Only return company/business names, industry, location, approximate size, a plausible public website domain placeholder if unknown, a short description, and a fit score 0-100. ${LEAD_SCHEMA_HINT}\nGenerate 10 company prospects. Lead type: ${body.leadType || "B2B companies"}. Industry: ${body.industry || "Any"}. Location: ${body.location || "Any"}. Company size: ${body.size || "Any"}. Keywords: ${body.keywords || "none"}.`,
+    `You generate company-level B2B prospect ideas as JSON. Never invent personal phone numbers or personal email addresses of real people. Only return company/business names, industry, location, approximate size, a plausible public website domain placeholder if unknown, a short description, and a fit score 0-100. ${LEAD_SCHEMA_HINT}\nGenerate ${count} company prospects. Lead type: ${body.leadType || "B2B companies"}. Industry: ${body.industry || "Any"}. Location: ${body.location || "Any"}. Company size: ${body.size || "Any"}. Keywords: ${body.keywords || "none"}.`,
     12000,
     (text) => {
       try {
         const parsed = JSON.parse(text);
         if (!Array.isArray(parsed.leads)) return null;
-        return mapAiLeads(parsed.leads, body);
+        return mapAiLeads(parsed.leads, body, count);
       } catch {
         return null;
       }
@@ -75,8 +75,11 @@ async function aiFilter(leads: Lead[], niche: string, location: string): Promise
       for (const v of parsed.verdicts as Record<string, unknown>[]) {
         verdict.set(String(v.company || "").toLowerCase(), { keep: Boolean(v.keep), score: Math.max(0, Math.min(100, Number(v.score) || 0)) });
       }
-      const kept = leads
-        .filter((l) => verdict.get(l.company.toLowerCase())?.keep !== false)
+      // Non-destructive guard (2026-12-17): a filter verdict that
+      // would delete over half the list is a malfunction, not
+      // quality control — keep everything (re-score only).
+      const wouldKeep = leads.filter((l) => verdict.get(l.company.toLowerCase())?.keep !== false);
+      const kept = (wouldKeep.length >= Math.ceil(leads.length / 2) ? wouldKeep : leads)
         .map((l) => {
           const v = verdict.get(l.company.toLowerCase());
           return v && v.score > 0 ? { ...l, score: v.score } : l;
@@ -170,11 +173,19 @@ async function handlePost(req: Request) {
   // from the stored database; Free stays small. Daily Pro volume is
   // effectively unlimited (fair-use ceiling in lib/types).
   const perSearchCap = quotaUser?.plan === "pro" ? 500 : 30;
-  const limitWanted = Math.min(want, perSearchCap);
+  // Honoured requested count (2026-12-17 deep search): the UI sends
+  // `count` (10-300); it was previously ignored, so a 200-300 lead
+  // request silently ran at whatever the quota remainder was and
+  // thin sources returned ~10 with no explanation.
+  const requestedRaw = Number(body.count);
+  const requested = Number.isFinite(requestedRaw) && requestedRaw > 0
+    ? Math.min(500, Math.floor(requestedRaw))
+    : perSearchCap;
+  const limitWanted = Math.min(requested, want, perSearchCap);
   // Cache version bumped v7 -> v8 (2026-11-08): v7 entries predate the
   // country-box search, so exact queries (e.g. software/UAE) kept
   // serving the old 20 km desert-center empty result until expiry.
-  const searchKey = `search:v12:${normalizeNiche(niche)}|${where.toLowerCase().trim()}|${limitWanted}`;
+  const searchKey = `search:v13:${normalizeNiche(niche)}|${where.toLowerCase().trim()}|${limitWanted}`;
   let engine = await cacheGet<EngineResult>(searchKey, 6 * 3600_000);
   const fromCache = Boolean(engine);
   if (!engine) {
@@ -203,6 +214,9 @@ async function handlePost(req: Request) {
     // empty branch. Append it whenever the location is broad — but a
     // country-wide result did NOT come from around a center point, so
     // it gets its own wording (2026-11-08).
+    if (engine.leads.length < requested) {
+      note += ` You asked for ${requested}; ${engine.leads.length} verified public listings were found after deep search (stored database, OpenStreetMap city legs, and official search APIs). A bigger city or broader industry usually fills more.`;
+    }
     if (engine.broadLocation) {
       note += engine.countryWide
         ? ` "${where}" is a whole country, state or region — these results come from across it. Search a city inside it for businesses near you.`
@@ -239,7 +253,7 @@ async function handlePost(req: Request) {
     try {
       aiResult = await Promise.race([
         (async () => {
-          const gen = await aiLeads(body);
+          const gen = await aiLeads(body, Math.min(limitWanted, 30));
           if (!gen) return null;
           const ai = gen.leads;
           const aiSource = gen.source;

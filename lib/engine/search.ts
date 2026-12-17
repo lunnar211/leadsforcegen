@@ -7,6 +7,7 @@ import { aiVerifyLeads } from "@/lib/engine/verify";
 import { discoverViaSearchApis } from "@/lib/engine/cse";
 import { normalizeNiche } from "@/lib/engine/niche";
 import { queryOverpass, OVERPASS_REGISTRY } from "@/lib/engine/overpass";
+import { expansionCities } from "@/lib/engine/cities";
 import {
   TAXONOMY,
   taxonomyTerms,
@@ -155,7 +156,7 @@ function nicheTerms(niche: string): string[] {
     // Software (2026-11-08): the DB name fallback ORs these tokens —
     // the full phrase "software engineers" matches 0 Dubai rows while
     // software/developer/development/engineer match 281 real firms.
-    software: ["software", "developer", "development", "engineer"],
+    software: ["software", "developer", "development", "engineer", "cyber", "security", "infosec", "information technology"],
     marketing: ["marketing", "advertising", "media", "digital"],
     cleaning: ["cleaning", "clean", "maid"],
     insurance: ["insurance", "insurer"],
@@ -357,7 +358,7 @@ async function overpassQuery(ql: string): Promise<OsmElement[]> {
   return elements;
 }
 
-async function overpass(lat: number, lon: number, niche: string, terms: string[]): Promise<OsmElement[]> {
+async function overpass(lat: number, lon: number, niche: string, terms: string[], outLimit = 150): Promise<OsmElement[]> {
   const clauses: string[] = [];
   // DENSE-CITY FIX (2026-10-24, measured): the two regex clauses scan
   // every object in a 20 km radius (1,256 km²) — in London that never
@@ -376,7 +377,7 @@ async function overpass(lat: number, lon: number, niche: string, terms: string[]
   clauses.push(
     ...osmClausesForNiche(niche, tags, terms, { kind: "around", meters: 20000, lat, lon }),
   );
-  const ql = `[out:json][timeout:20];(${clauses.join("")});out center 150;`;
+  const ql = `[out:json][timeout:20];(${clauses.join("")});out center ${outLimit};`;
   return overpassQuery(ql);
 }
 
@@ -387,13 +388,13 @@ async function overpass(lat: number, lon: number, niche: string, terms: string[]
 // anywhere in the country. Raced against Nominatim — first non-empty
 // wins — and skipped for the generic niche (a whole-country
 // every-shop query is too heavy for the mirrors).
-async function overpassArea(countryCode: string, niche: string): Promise<OsmElement[]> {
+async function overpassArea(countryCode: string, niche: string, outLimit = 150): Promise<OsmElement[]> {
   const tags = NICHE_TAGS[niche] || [];
   if (niche === "business" || !/^[A-Z]{2}$/.test(countryCode)) return [];
   // Whole-country search for any occupation: taxonomy tags, or the
   // free-text tag-value/name clauses when the occupation is unknown.
   const clauses = osmClausesForNiche(niche, tags, nicheTerms(niche), { kind: "area" }).join("");
-  const ql = `[out:json][timeout:20];area["ISO3166-1"="${countryCode}"]["boundary"="administrative"]->.a;(${clauses});out center 150;`;
+  const ql = `[out:json][timeout:20];area["ISO3166-1"="${countryCode}"]["boundary"="administrative"]->.a;(${clauses});out center ${outLimit};`;
   return overpassQuery(ql);
 }
 
@@ -928,17 +929,30 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       const delayedNominatim = new Promise<OsmElement[]>((resolve) =>
         setTimeout(() => nominatimPoi(niche, location, geo).then(resolve, () => resolve([])), geo.broad ? 0 : 8000),
       );
+      // DEEP SEARCH (2026-12-17): out-limit scales with the request
+      // (was a hard 150) and whole-country searches fan out to major
+      // cities — one area query for a large country (CN) times out
+      // on the only working mirror and Nominatim returns [], which
+      // left deep requests with only the 10-result search-API leg.
+      const outLimit = Math.min(Math.max(limit * 2, 150), 600);
+      const citySeeds = geo.broad && geo.isCountry ? expansionCities(geo.countryCode, limit) : [];
+      const perCity = Math.max(30, Math.ceil(outLimit / Math.max(1, citySeeds.length)));
+      const cityLegs = citySeeds.map((c) =>
+        nonEmpty(overpass(c.lat, c.lon, niche, terms, perCity)).then((els) => ({ els, leg: `overpass-city:${c.name}` })),
+      );
       const mapLegs = geo.broad
         ? [
             nonEmpty(delayedNominatim).then((els) => ({ els, leg: "nominatim" })),
+            ...cityLegs,
             // Whole-country area query for countries with no stored
-            // box (stored-box countries already answered from the DB).
-            ...(geo.isCountry && geo.countryCode && !countryBox
-              ? [nonEmpty(overpassArea(geo.countryCode, niche)).then((els) => ({ els, leg: "overpass-area" }))]
+            // box and no city seeds (seeded countries use city legs —
+            // the area query is the one that times out for them).
+            ...(geo.isCountry && geo.countryCode && !countryBox && !citySeeds.length
+              ? [nonEmpty(overpassArea(geo.countryCode, niche, outLimit)).then((els) => ({ els, leg: "overpass-area" }))]
               : []),
           ]
         : [
-            nonEmpty(overpass(geo.lat, geo.lon, niche, terms)).then((els) => ({ els, leg: "overpass" })),
+            nonEmpty(overpass(geo.lat, geo.lon, niche, terms, outLimit)).then((els) => ({ els, leg: "overpass" })),
             nonEmpty(osmApiFallback(geo.lat, geo.lon)).then((els) => ({ els, leg: "osm-api" })),
             nonEmpty(delayedNominatim).then((els) => ({ els, leg: "nominatim" })),
           ];
@@ -946,7 +960,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       // (measured: "dentist in Germany" = 2 rows) while the Overpass
       // area leg is slower and far richer — first-non-empty would
       // always pick the thin leg. Collect both (20s cap) and merge.
-      const collectBroad = geo.broad && geo.isCountry && !countryBox;
+      const collectBroad = geo.broad && geo.isCountry;
       // Partial results are kept as legs settle, so the cap below can
       // return the thin-but-real Nominatim rows instead of discarding
       // them while waiting on a slow area leg.
@@ -969,7 +983,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       const mapCap = new Promise<{ els: OsmElement[]; leg: string }>((r) =>
         setTimeout(
           () => r(collectBroad && partial.els.length ? partial : { els: [], leg: "timeout" }),
-          collectBroad ? 20000 : 15000,
+          collectBroad ? (limit > 30 ? 24000 : 20000) : 15000,
         ),
       );
       const mapWon = await Promise.race([mapChain, mapCap]);
@@ -1093,7 +1107,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
     if (candidates.length < limit) {
       const discovered = await Promise.race([
         discoveryPromise,
-        new Promise<never[]>((r) => setTimeout(() => r([]), 5000)),
+        new Promise<never[]>((r) => setTimeout(() => r([]), limit > 30 ? 14000 : 5000)),
       ]);
       const seenNames = new Set(candidates.map((c) => c.name.toLowerCase().replace(/[^a-z0-9]/g, "")));
       let added = 0;
@@ -1143,7 +1157,9 @@ export async function searchEverywhere(niche: string, location: string, limit: n
     // from request handling. 20s keeps a crawl window for the top
     // candidates — the ones actually returned — while leaving margin
     // for that invisible wake-up cost.
-    const deadline = startedAt + 20_000;
+    const deep = limit > 30;
+    const deadline = startedAt + (deep ? 32_000 : 20_000);
+    const pagesCap = deep ? 80 : 24;
     let pagesRead = 0;
     type Enriched = { email?: string; phone?: string; address?: string; websiteAlive: boolean; structured: boolean; socials: string[] };
     const enriched: Enriched[] = candidates.map((c) => ({ email: c.email, phone: c.phone, address: c.address, websiteAlive: false, structured: false, socials: [] }));
@@ -1217,7 +1233,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
     const enrichOne = async (idx: number): Promise<void> => {
       const c = candidates[idx];
       const e = enriched[idx];
-      if (!c.website || pagesRead >= 24 || Date.now() > deadline) return;
+      if (!c.website || pagesRead >= pagesCap || Date.now() > deadline) return;
       // FAST PATH (2026-10-24): a stored listing that already carries
       // email + phone + website needs no live crawl — its contacts are
       // the business's own published data from the listing, and its
@@ -1244,7 +1260,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       const paths = [base, `${base}/contact`, `${base}/contact-us`, `${base}/about`];
       for (let pi = 0; pi < paths.length; pi++) {
         const path = paths[pi];
-        if ((e.email && e.phone) || pagesRead >= 24 || Date.now() > deadline) break;
+        if ((e.email && e.phone) || pagesRead >= pagesCap || Date.now() > deadline) break;
         let homeOrigin = "";
         try {
           const page = await safeFetch(path);
@@ -1281,9 +1297,10 @@ export async function searchEverywhere(niche: string, location: string, limit: n
         });
       }
     };
-    for (let i = 0; i < candidates.length; i += 4) {
+    const enrichConc = deep ? 8 : 4;
+    for (let i = 0; i < candidates.length; i += enrichConc) {
       if (Date.now() > deadline) break;
-      await Promise.all(candidates.slice(i, i + 4).map((_, j) => enrichOne(i + j)));
+      await Promise.all(candidates.slice(i, i + enrichConc).map((_, j) => enrichOne(i + j)));
     }
     tlog("enrich", `pages=${pagesRead} cands=${candidates.length}`);
 
@@ -1355,7 +1372,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
     // saturated case still 504'd once route work + cold start were
     // added. Leads past the deadline skip the +5 bonus, never the
     // result.
-    const mxDeadline = startedAt + 24_000;
+    const mxDeadline = startedAt + (deep ? 36_000 : 24_000);
     for (let i = 0; i < pendingMx.length; i += 8) {
       if (Date.now() > mxDeadline) break;
       const batch = pendingMx.slice(i, i + 8);
@@ -1395,7 +1412,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       // map result, the filter has nothing to catch — the tag IS the
       // trade and the tile IS the city — so skip the round-trip
       // entirely. This is the saturated dense-city case.
-      const budgetLeft = 30_000 - (Date.now() - startedAt);
+      const budgetLeft = (deep ? 44_000 : 30_000) - (Date.now() - startedAt);
       const v =
         (elements.length) && !allMapPrecise
           ? budgetLeft > 2000

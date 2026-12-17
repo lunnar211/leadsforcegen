@@ -25,6 +25,11 @@ export async function requireProUser(
 // per-campaign error, never a plaintext fallback.
 export function decryptCreds(settings: { provider: string; creds: unknown }): ProviderCreds {
   const raw = JSON.parse(decryptSecret(settings.creds as string)) as Record<string, unknown>;
+  // Gmail OAuth rows store as provider "smtp" (DB CHECK constraint)
+  // with a { google: true, refreshToken, email } blob marker.
+  if (raw.google === true && typeof raw.refreshToken === "string") {
+    return { provider: "gmail", refreshToken: raw.refreshToken, email: String(raw.email || "") };
+  }
   if (settings.provider === "brevo" || settings.provider === "resend") {
     return { provider: settings.provider, apiKey: String(raw.apiKey || "") };
   }
@@ -60,4 +65,15 @@ export async function loadSettings(userId: string): Promise<{
     webhookUrl: (data.webhook_url as string | null) || null,
     creds: data.key_enc,
   };
+}
+
+/** Non-credential fields stored alongside creds in the encrypted blob:
+ *  platform/gmail markers, reply-to, postal address (footer), and
+ *  whether the user granted the Google Contacts scope. */
+export function settingsBlob(settings: { creds: unknown }): Record<string, unknown> {
+  try {
+    return JSON.parse(decryptSecret(settings.creds as string)) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
 }
