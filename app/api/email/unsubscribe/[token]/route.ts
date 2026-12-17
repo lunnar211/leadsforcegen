@@ -52,6 +52,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
       });
     }
   }
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Unsubscribed</title></head><body style="font-family:Arial,sans-serif;max-width:560px;margin:64px auto;padding:0 16px;text-align:center"><h1>You've been unsubscribed</h1><p>${email ? `You (${email}) will not receive further emails from this sender.` : "You will not receive further emails from this sender."}</p></body></html>`;
+  const safeEmail = email ? email.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string)) : "";
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Unsubscribed</title></head><body style="font-family:Arial,sans-serif;max-width:560px;margin:64px auto;padding:0 16px;text-align:center"><h1>You've been unsubscribed</h1><p>${email ? `You (${safeEmail}) will not receive further emails from this sender.` : "You will not receive further emails from this sender."}</p></body></html>`;
   return new NextResponse(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 }

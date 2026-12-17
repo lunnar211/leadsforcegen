@@ -325,7 +325,8 @@ export default function Dashboard() {
   function exportCsv() {
     if (!gateExport("CSV")) return;
     const rows = exportRows();
-    const csv = [[...EXPORT_COLS].join(","), ...rows.map(r => EXPORT_COLS.map(c => `"${String(r[c]).replaceAll('"', '""')}"`).join(","))].join("\n");
+    const csvCell = (v: unknown) => { const t = String(v ?? ""); return `"${(/^[=+\-@\t\r]/.test(t) ? "'" + t : t).replaceAll('"', '""')}"`; };
+    const csv = [[...EXPORT_COLS].join(","), ...rows.map(r => EXPORT_COLS.map(c => csvCell(r[c])).join(","))].join("\n");
     download(new Blob([csv], { type: "text/csv" }), "leadsforcegen-leads.csv");
     showToast("success", "CSV downloaded.");
   }

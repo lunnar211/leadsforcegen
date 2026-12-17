@@ -190,6 +190,9 @@ declare
   v_day date := (now() at time zone 'utc')::date;
   v_used int;
 begin
+  if p_amount is null or p_amount <= 0 or p_limit is null or p_limit <= 0 or p_amount > p_limit then
+    return false;
+  end if;
   insert into daily_usage (user_id, day, used)
   values (p_user, v_day, p_amount)
   on conflict (user_id, day) do update
@@ -199,6 +202,10 @@ begin
   return v_used is not null;
 end;
 $$;
+-- Server-only: PostgREST must not expose this to anon/authenticated
+-- (negative p_amount would erase quota / lock out victims).
+revoke execute on function consume_daily_quota(uuid, int, int) from public, anon, authenticated;
+grant execute on function consume_daily_quota(uuid, int, int) to service_role;
 
 -- Admin helper for RLS policies.
 create or replace function is_admin()

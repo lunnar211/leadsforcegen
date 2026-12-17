@@ -28,7 +28,12 @@ export async function reviewManualPayment(
     if (payment.status !== "captured") {
       return { ok: false, error: `Only a captured payment can be marked refunded (this one is ${payment.status}).`, httpStatus: 409 };
     }
-    await admin.from("payments").update({ status: "refunded" }).eq("id", id);
+    const { data: claimed } = await admin.from("payments").update({ status: "refunded" }).eq("id", id).eq("status", "captured").select("id");
+    if (!claimed?.length) return { ok: false, error: "Already processed.", httpStatus: 409 };
+    if (payment.user_id) {
+      await admin.from("profiles").update({ plan: "free" }).eq("id", payment.user_id);
+      await admin.from("subscriptions").update({ status: "cancelled", current_period_end: new Date().toISOString() }).eq("user_id", payment.user_id).eq("status", "active");
+    }
     await admin.from("activity_log").insert({
       user_id: payment.user_id,
       message: `Admin marked manual payment refunded — ${payment.currency} ${Number(payment.amount).toLocaleString()} to ${payment.email || payment.user_id || "unknown buyer"} (money returned by owner via ${payment.method || "manual method"})`,
@@ -41,12 +46,15 @@ export async function reviewManualPayment(
   }
 
   if (action === "reject") {
-    await admin.from("payments").update({ status: "rejected" }).eq("id", id);
+    const { data: claimed } = await admin.from("payments").update({ status: "rejected" }).eq("id", id).eq("status", "pending").select("id");
+    if (!claimed?.length) return { ok: false, error: "Already processed.", httpStatus: 409 };
     return { ok: true, status: "rejected" };
   }
 
-  // Approve: mark captured and activate Pro for the subscription period.
-  await admin.from("payments").update({ status: "captured" }).eq("id", id);
+  // Approve: claim pending->captured atomically (double-click/parallel
+  // approve inserts exactly one subscription period), then activate Pro.
+  const { data: claimed } = await admin.from("payments").update({ status: "captured" }).eq("id", id).eq("status", "pending").select("id");
+  if (!claimed?.length) return { ok: false, error: "Already processed.", httpStatus: 409 };
   const months = Number(payment.months || 1);
   const periodEnd = new Date(Date.now() + months * 30 * 24 * 3600_000).toISOString();
   if (payment.user_id) {

@@ -49,11 +49,14 @@ export async function recordPayment(row: {
   const sb = serviceClient();
   if (!sb) return;
   try {
-    // ignoreDuplicates = on-conflict-do-nothing on the UNIQUE columns.
-    await sb.from("payments").upsert(
+    // Atomic claim: plain INSERT on the UNIQUE gateway ids. Only the
+    // call that actually inserted the row may upgrade a profile — a
+    // concurrent replay with a different userId hits the unique
+    // violation and upgrades nobody (one payment, one Pro account).
+    const { data: inserted, error } = await sb.from("payments").insert(
       { gateway: row.gateway, gateway_payment_id: row.gatewayPaymentId, gateway_order_id: row.gatewayOrderId || null, user_id: row.userId || null, email: row.email || null, plan: row.plan, amount: row.amount, currency: row.currency, status: "captured" },
-      { onConflict: "gateway_payment_id", ignoreDuplicates: true },
-    );
+    ).select("id");
+    if (error || !inserted?.length) return;
     if (row.userId) await sb.from("profiles").update({ plan: row.plan }).eq("id", row.userId);
     if (row.email && !row.userId) await sb.from("profiles").update({ plan: row.plan }).eq("email", row.email);
   } catch { /* demo mode: never fail the request because of bookkeeping */ }

@@ -62,6 +62,12 @@ export async function getAuthUser(req: Request): Promise<User | null> {
     disposable: data.user.email ? isDisposableEmail(data.user.email) : false,
   });
   if (reason !== "ok") return null;
+  // Banned/deactivated accounts get no API access (admin Ban must bite).
+  const admin = serviceClient();
+  if (admin) {
+    const { data: profile } = await admin.from("profiles").select("is_active").eq("id", data.user.id).maybeSingle();
+    if (profile && profile.is_active === false) return null;
+  }
   return data.user;
 }
 
@@ -76,7 +82,16 @@ export async function getUsage(userId: string): Promise<UsageInfo | null> {
   const admin = serviceClient();
   if (!admin) return null;
   const { data: profile } = await admin.from("profiles").select("plan").eq("id", userId).single();
-  const plan = (profile?.plan as string) || "free";
+  let plan = (profile?.plan as string) || "free";
+  // Pro expiry: when a subscription period exists and has ended, the
+  // plan falls back to free (1 paid month is not lifetime Pro).
+  if (plan === "pro") {
+    const { data: subRow } = await admin.from("subscriptions")
+      .select("current_period_end").eq("user_id", userId)
+      .order("current_period_end", { ascending: false }).limit(1).maybeSingle();
+    const end = subRow?.current_period_end ? Date.parse(subRow.current_period_end as string) : NaN;
+    if (Number.isFinite(end) && end < Date.now()) plan = "free";
+  }
   const today = new Date().toISOString().slice(0, 10);
   const { data: usage } = await admin
     .from("daily_usage")

@@ -52,7 +52,7 @@ export async function POST(req: Request) {
         const data = await res.json();
         const message = data?.choices?.[0]?.message?.content;
         if (message) {
-          if (quotaUserId) await consumeQuota(quotaUserId, 1);
+          if (quotaUserId && !(await consumeQuota(quotaUserId, 1))) return NextResponse.json({ error: "Daily limit reached." }, { status: 429 });
           return NextResponse.json({ message, source: "groq" });
         }
       }
@@ -60,7 +60,7 @@ export async function POST(req: Request) {
       // fall through to template
     }
   }
-  if (quotaUserId) await consumeQuota(quotaUserId, 1);
+  if (quotaUserId && !(await consumeQuota(quotaUserId, 1))) return NextResponse.json({ error: "Daily limit reached." }, { status: 429 });
   return NextResponse.json({
     source: "template",
     message: `Subject: Quick idea for ${company}\n\nHi ${company} team,\n\nI work with companies in ${industry} to find and reach their next customers faster using AI-scored lead generation.\n\nWould a short list of qualified prospects for your team be useful this week? Happy to send a few examples first — no commitment.\n\nBest regards\n\nIf you'd rather not hear from us, reply "unsubscribe" and we'll remove your business from our lists.`,
