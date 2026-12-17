@@ -40,3 +40,15 @@ export function isPlausibleSampleRow(
   }
   return true;
 }
+
+/** Drop later rows with the same business name (stored listings can
+ * hold duplicates with different phones — seen live 2026-12-17). */
+export function dedupeByName<T extends { name: string }>(rows: T[]): T[] {
+  const seen = new Set<string>();
+  return rows.filter((r) => {
+    const key = r.name.trim().toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}

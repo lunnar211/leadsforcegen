@@ -4,7 +4,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { isPlausibleSampleRow } from "../lib/sampleGuard.ts";
+import { dedupeByName, isPlausibleSampleRow } from "../lib/sampleGuard.ts";
 
 describe("isPlausibleSampleRow", () => {
   it("drops a dental clinic from the restaurant sample by category", () => {
@@ -59,5 +59,16 @@ describe("isPlausibleSampleRow", () => {
       isPlausibleSampleRow({ name: "Anything", category: "hotel" }, "plumber"),
       true,
     );
+  });
+});
+
+describe("dedupeByName", () => {
+  it("keeps the first row per business name", () => {
+    const rows = dedupeByName([
+      { name: "Dr Michael's Dental Clinic" },
+      { name: "Oris Dental Centre" },
+      { name: "dr michael's dental clinic" },
+    ]);
+    assert.equal(rows.length, 2);
   });
 });
