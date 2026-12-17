@@ -5,7 +5,7 @@ import { serviceClient } from "@/lib/quota";
 import { searchApisConfigured } from "@/lib/engine/cse";
 import { groqModelChain, isRetryableModelStatus } from "@/lib/engine/modelFallback";
 import { classifyHttp, makeCheck, safeSnippet, type HealthCheck } from "@/lib/engine/health";
-import { OVERPASS_REGISTRY, OVERPASS_UA, breakerState } from "@/lib/engine/overpass";
+import { OVERPASS_REGISTRY, OVERPASS_UA, breakerState, parseOverpassBody } from "@/lib/engine/overpass";
 import { discoverGeminiModels, pickGeminiModel } from "@/lib/engine/gemini";
 import { taxonomyCoverage } from "@/lib/engine/leadJobs";
 
@@ -53,35 +53,49 @@ export async function GET() {
 
   // Overpass registry — sequential probes, disabled endpoints reported
   // as DISABLED without being called.
-  const ql = `[out:json][timeout:15];(nwr["amenity"="dentist"](around:20000,25.2048,55.2708););out center 5;`;
+  const ql = `[out:json][timeout:20];(nwr["amenity"="dentist"](around:20000,25.2048,55.2708););out center 5;`;
   for (const ep of [...OVERPASS_REGISTRY].sort((a, b) => a.priority - b.priority)) {
     const host = new URL(ep.url).hostname;
     if (!ep.enabled) {
-      push(makeCheck({ provider: "overpass", endpoint: host, checkType: "query", status: "DISABLED", httpStatus: null, latencyMs: 0, schemaOk: null, errorCategory: null, detail: ep.note, recommendedAction: "Re-enable only after connectivity is verified.", retryAfterMs: null }));
+      push(makeCheck({ provider: "overpass", endpoint: host, checkType: "query", status: "DISABLED", httpStatus: null, latencyMs: 0, schemaOk: null, errorCategory: null, detail: ep.note, recommendedAction: "Known-broken upstream — not called. Re-enable via OVERPASS_URL once a probe returns 200.", retryAfterMs: null }));
       continue;
     }
     const t0 = Date.now();
+    // One retry on transient gateway errors (mail.ru 504 then OK).
+    for (let retry = 0; retry <= 1; retry++) {
     try {
       const res = await fetch(ep.url, {
         method: "POST",
         headers: { "User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
         body: new URLSearchParams({ data: ql }),
-        signal: AbortSignal.timeout(ep.emergencyOnly ? 12000 : 8000),
+        signal: AbortSignal.timeout((ep.timeoutMs ?? 8000) + 5000),
       });
       const latencyMs = Date.now() - t0;
+      const text = await res.text().catch(() => "");
       if (!res.ok) {
-        const body = safeSnippet(await res.text().catch(() => ""));
+        if ([502, 503, 504].includes(res.status) && retry === 0) {
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        const body = safeSnippet(text);
         const c = classifyHttp({ httpStatus: res.status, latencyMs });
-        push(makeCheck({ provider: "overpass", endpoint: host, checkType: "query", status: c.status, httpStatus: res.status, latencyMs, schemaOk: null, errorCategory: c.errorCategory, detail: `HTTP ${res.status}${body ? ` — ${body}` : ""}${ep.emergencyOnly ? " (emergency-only)" : ""}`, recommendedAction: c.recommendedAction, retryAfterMs: res.status === 406 ? 600_000 : res.status === 429 ? 120_000 : null }));
-        continue;
+        push(makeCheck({ provider: "overpass", endpoint: host, checkType: "query", status: c.status, httpStatus: res.status, latencyMs, schemaOk: null, errorCategory: c.errorCategory, detail: `HTTP ${res.status}${body ? ` — ${body}` : ""}${retry ? " (after 1 retry)" : ""}`, recommendedAction: c.recommendedAction, retryAfterMs: res.status === 406 ? 600_000 : res.status === 429 ? 120_000 : null }));
+        break;
       }
-      const data = (await res.json().catch(() => null)) as { elements?: unknown[] } | null;
-      const valid = Boolean(data && Array.isArray(data.elements));
-      const c = classifyHttp({ httpStatus: res.status, latencyMs, validJson: valid, elementCount: valid ? data!.elements!.length : null });
+      const parsed = parseOverpassBody(text);
+      if (parsed.runtimeError) {
+        push(makeCheck({ provider: "overpass", endpoint: host, checkType: "query", status: "UNAVAILABLE", httpStatus: res.status, latencyMs, schemaOk: false, errorCategory: "provider_runtime", detail: `HTTP 200 but provider runtime error — ${safeSnippet(parsed.runtimeError, 120)}`, recommendedAction: "Provider database outage — disable this endpoint in the registry until upstream fixes it; fallback serves.", retryAfterMs: 600_000 }));
+        break;
+      }
+      const valid = parsed.elements !== null;
+      const c = classifyHttp({ httpStatus: res.status, latencyMs, validJson: valid, elementCount: valid ? parsed.elements!.length : null });
       const b = breakerState(ep.id);
-      push(makeCheck({ provider: "overpass", endpoint: host, checkType: "query", status: c.status, httpStatus: res.status, latencyMs, schemaOk: valid, errorCategory: c.errorCategory, detail: `HTTP 200, ${valid ? data!.elements!.length : 0} element(s)${ep.emergencyOnly ? " (emergency-only)" : ""}${b.failures ? `, breaker failures ${b.failures}` : ""}`, recommendedAction: c.recommendedAction, retryAfterMs: null }));
+      push(makeCheck({ provider: "overpass", endpoint: host, checkType: "query", status: c.status, httpStatus: res.status, latencyMs, schemaOk: valid, errorCategory: c.errorCategory, detail: valid ? `HTTP 200, ${parsed.elements!.length} element(s)${retry ? " (after 1 retry)" : ""}${b.failures ? `, breaker failures ${b.failures}` : ""}` : "HTTP 200 but no elements array", recommendedAction: c.recommendedAction, retryAfterMs: null }));
+      break;
     } catch (e) {
       push(makeCheck({ provider: "overpass", endpoint: host, checkType: "query", status: "UNAVAILABLE", httpStatus: null, latencyMs: Date.now() - t0, schemaOk: null, errorCategory: "network", detail: safeSnippet(e instanceof Error ? e.message : "network error"), recommendedAction: "Endpoint unreachable — cooldown + fallback.", retryAfterMs: null }));
+      break;
+    }
     }
   }
 

@@ -353,7 +353,7 @@ for (const t of TAXONOMY) {
 // EMPTY_RESULT is coverage (try next), 406/429/5xx cool the endpoint
 // down. Total budget keeps geocode+map+enrichment inside 60s.
 async function overpassQuery(ql: string): Promise<OsmElement[]> {
-  const { elements } = await queryOverpass<OsmElement>(ql, { totalBudgetMs: 14000, attemptTimeoutMs: 7000, maxAttempts: 4 });
+  const { elements } = await queryOverpass<OsmElement>(ql, { totalBudgetMs: 16000, attemptTimeoutMs: 15000, maxAttempts: 4 });
   return elements;
 }
 
@@ -376,7 +376,7 @@ async function overpass(lat: number, lon: number, niche: string, terms: string[]
   clauses.push(
     ...osmClausesForNiche(niche, tags, terms, { kind: "around", meters: 20000, lat, lon }),
   );
-  const ql = `[out:json][timeout:10];(${clauses.join("")});out center 150;`;
+  const ql = `[out:json][timeout:20];(${clauses.join("")});out center 150;`;
   return overpassQuery(ql);
 }
 
@@ -393,7 +393,7 @@ async function overpassArea(countryCode: string, niche: string): Promise<OsmElem
   // Whole-country search for any occupation: taxonomy tags, or the
   // free-text tag-value/name clauses when the occupation is unknown.
   const clauses = osmClausesForNiche(niche, tags, nicheTerms(niche), { kind: "area" }).join("");
-  const ql = `[out:json][timeout:15];area["ISO3166-1"="${countryCode}"]["boundary"="administrative"]->.a;(${clauses});out center 150;`;
+  const ql = `[out:json][timeout:20];area["ISO3166-1"="${countryCode}"]["boundary"="administrative"]->.a;(${clauses});out center 150;`;
   return overpassQuery(ql);
 }
 

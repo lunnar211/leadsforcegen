@@ -5,7 +5,7 @@
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { classifyHttp, safeSnippet } from "../lib/engine/health.ts";
-import { queryOverpass, resetBreakers, OVERPASS_REGISTRY } from "../lib/engine/overpass.ts";
+import { queryOverpass, resetBreakers, OVERPASS_REGISTRY, parseOverpassBody } from "../lib/engine/overpass.ts";
 import { parseGeminiModels, pickGeminiModel, resetGeminiDiscoveryCache } from "../lib/engine/gemini.ts";
 import { planLeadJob, canTransition, dedupeLeads, applySuppression, aiFieldAllowed } from "../lib/engine/leadJobs.ts";
 
@@ -41,10 +41,33 @@ describe("health model", () => {
 });
 
 describe("overpass registry", () => {
-  it("NCHC disabled, mail.ru emergency-only, primary is overpass-api.de", () => {
-    assert.equal(OVERPASS_REGISTRY.find((e) => e.id === "overpass-nchc")?.enabled, false);
-    assert.equal(OVERPASS_REGISTRY.find((e) => e.id === "overpass-mail-ru")?.emergencyOnly, true);
-    assert.ok(OVERPASS_REGISTRY[0].url.includes("overpass-api.de"));
+  it("verified-broken mirrors disabled, mail.ru primary with 15s timeout", () => {
+    // 2026-12-17 live verification: de = nginx 406 IP block,
+    // kumi/private = osm3s_osm_base runtime error, nchc = timeout.
+    for (const id of ["overpass-de", "overpass-kumi", "overpass-private-coffee", "overpass-nchc"])
+      assert.equal(OVERPASS_REGISTRY.find((e) => e.id === id)?.enabled, false, id);
+    const mail = OVERPASS_REGISTRY.find((e) => e.id === "overpass-mail-ru");
+    assert.equal(mail?.enabled, true);
+    assert.equal(mail?.timeoutMs, 15000);
+    assert.ok(OVERPASS_REGISTRY[0].url.includes("maps.mail.ru"));
+  });
+  it("XHTML runtime-error body is provider outage, not 0 elements", async () => {
+    const xhtml = '<?xml version="1.0"?><html><body><p><strong style="color:#FF0000">Error</strong>: runtime error: open64: 2 No such file or directory /opt/osm/db//osm3s_osm_base Unix_Socket::7 </p></body></html>';
+    assert.ok(parseOverpassBody(xhtml).runtimeError?.includes("runtime error"));
+    assert.equal(parseOverpassBody('{"elements":[]}').elements?.length, 0);
+    assert.ok(parseOverpassBody('{"elements":[],"remark":"runtime error: Query timed out"}').runtimeError);
+    globalThis.fetch = (async () => resp(200, xhtml, true)) as typeof fetch;
+    const r = await queryOverpass("ql", { envUrl: "https://mirror.example/api/interpreter" });
+    assert.equal(r.attempts[0].status, "UNAVAILABLE");
+    assert.equal(r.attempts[0].elementCount, null);
+    assert.ok(r.attempts[0].detail.includes("runtime error"));
+  });
+  it("504 retried once on same endpoint, then serves", async () => {
+    let n = 0;
+    globalThis.fetch = (async () => (++n === 1 ? resp(504, "504 Gateway Time-out", true) : resp(200, { elements: [{ id: 7 }] }))) as typeof fetch;
+    const r = await queryOverpass("ql", { envUrl: "https://mirror.example/api/interpreter" });
+    assert.equal(r.elements.length, 1);
+    assert.equal(n, 2);
   });
   it("406 body inspected, endpoint cooled down, next endpoint serves sequentially", async () => {
     const order: string[] = [];
@@ -53,21 +76,22 @@ describe("overpass registry", () => {
       if (url.includes("overpass-api.de")) return resp(406, "<html>406 Not Acceptable nginx</html>", true);
       return resp(200, { elements: [{ id: 1, type: "node" }] });
     }) as typeof fetch;
-    const r = await queryOverpass("ql", {});
+    const env = { envUrl: "https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter" };
+    const r = await queryOverpass("ql", env);
     assert.equal(r.elements.length, 1);
     assert.equal(r.attempts[0].status, "FAILING");
     assert.ok(r.attempts[0].detail.includes("406"));
     assert.deepEqual(order, ["overpass-api.de", "overpass.kumi.systems"]); // sequential, not raced
     // Second call: de is in cooldown and skipped without a fetch.
     order.length = 0;
-    const r2 = await queryOverpass("ql", {});
+    const r2 = await queryOverpass("ql", env);
     assert.equal(r2.attempts[0].status, "RATE_LIMITED");
     assert.ok(!order.includes("overpass-api.de"));
   });
   it("zero elements = EMPTY_RESULT and tries next mirror", async () => {
     let n = 0;
     globalThis.fetch = (async () => (++n === 1 ? resp(200, { elements: [] }) : resp(200, { elements: [{ id: 2 }] }))) as typeof fetch;
-    const r = await queryOverpass("ql", {});
+    const r = await queryOverpass("ql", { envUrl: "https://a.example/api,https://b.example/api" });
     assert.equal(r.attempts[0].status, "EMPTY_RESULT");
     assert.equal(r.elements.length, 1);
   });

@@ -61,7 +61,7 @@ export function classifyHttp(input: {
   if (input.elementCount === 0)
     return { status: "EMPTY_RESULT", errorCategory: null, recommendedAction: "Service answered correctly; this query simply has no matching businesses (coverage, not health)." };
   if (latencyMs > DEGRADED_LATENCY_MS)
-    return { status: "DEGRADED", errorCategory: "slow", recommendedAction: "Working but slow — keep as emergency fallback only." };
+    return { status: "DEGRADED", errorCategory: "slow", recommendedAction: "Working but slow — latency budget and fallback legs cover it." };
   return { status: "HEALTHY", errorCategory: null, recommendedAction: "None." };
 }
 
