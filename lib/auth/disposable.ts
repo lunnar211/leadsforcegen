@@ -10,6 +10,14 @@ const DISPOSABLE_DOMAINS: ReadonlySet<string> = new Set([
   ...DISPOSABLE_DOMAINS_1,
   ...DISPOSABLE_DOMAINS_2,
   ...DISPOSABLE_DOMAINS_3,
+  // Curated additions (2026-12-17): well-known temp-mail domains the
+  // snapshot missed — tempmail.com itself was not listed.
+  "tempmail.com", "tempmail.net", "tempmail.org", "tempemail.com",
+  "temporarymail.com", "disposablemail.com", "throwawaymail.com",
+  "fakeinbox.com", "mintemail.com", "mytemp.email", "tempinbox.com",
+  "guerrillamailblock.com", "sharklasers.com", "grr.la", "pokemail.net",
+  "spam4.me", "bccto.me", "getnada.com", "nada.email", "inboxkitten.com",
+  "maildrop.cc", "harakirimail.com", "burnermail.io", "33mail.com",
 ]);
 
 /**
