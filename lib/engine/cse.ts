@@ -105,7 +105,9 @@ export async function discoverViaCse(niche: string, location: string, limit: num
       } catch { /* one failed page never kills discovery */ }
     }
   }
-  memCache.set(cacheKey, { at: Date.now(), rows: out });
+  // Never cache an empty result: a quota/API failure would otherwise
+  // poison this niche+location for 6h even after the API recovers.
+  if (out.length) memCache.set(cacheKey, { at: Date.now(), rows: out });
   return out.slice(0, limit);
 }
 
@@ -169,7 +171,7 @@ export async function discoverViaBrave(niche: string, location: string, limit: n
       if (!data.web?.results?.length) break;
     } catch { break; }
   }
-  braveCache.set(cacheKey, { at: Date.now(), rows: out });
+  if (out.length) braveCache.set(cacheKey, { at: Date.now(), rows: out });
   return out.slice(0, limit);
 }
 

@@ -149,11 +149,13 @@ export default function BulkEmail() {
   }, [headers]);
 
   useEffect(() => {
-    (async () => { await load(); })();
-    const g = new URLSearchParams(window.location.search).get("google");
-    if (g === "connected") setGoogleMsg("Google account connected. Send a test email to yourself below, then upload your list.");
-    else if (g === "expired") setGoogleMsg("That Google connect link expired — tap Connect Google account again.");
-    else if (g === "error") setGoogleMsg("Google connect did not finish. Try again, or use Brevo/platform below.");
+    (async () => {
+      await load();
+      const g = new URLSearchParams(window.location.search).get("google");
+      if (g === "connected") setGoogleMsg("Google account connected. Send a test email to yourself below, then upload your list.");
+      else if (g === "expired") setGoogleMsg("That Google connect link expired — tap Connect Google account again.");
+      else if (g === "error") setGoogleMsg("Google connect did not finish. Try again, or use Brevo/platform below.");
+    })();
   }, [load]);
 
   async function saveSettings() {
@@ -257,7 +259,6 @@ export default function BulkEmail() {
     else onCsvFile(f);
   }
 
-  verifyRef.current = verify;
   async function verify() {
     const list = extract(paste);
     setExtracted(list);
@@ -266,6 +267,10 @@ export default function BulkEmail() {
     const r = await fetch("/api/email/verify", { method: "POST", headers: { ...h, "Content-Type": "application/json" }, body: JSON.stringify({ emails: list }) }).then((x) => x.json()).catch(() => ({}));
     if (r.ok) setVerified({ valid: r.data.valid as string[], invalid: r.data.invalid as string[], blocked: (r.data.blocked as string[] | undefined) ?? [], disposable: (r.data.disposable as string[] | undefined) ?? [], notChecked: Number(r.data.notChecked || 0) });
   }
+
+  // Keep the latest verify() reachable from the file-upload timer
+  // (which fires outside render) without writing a ref during render.
+  useEffect(() => { verifyRef.current = verify; });
 
   // Download ONLY the verified-valid set, generated client-side from the
   // list Filter & verify already computed. Dead, blocked, duplicate,
