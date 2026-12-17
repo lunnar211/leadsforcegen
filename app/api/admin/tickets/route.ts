@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdminSession, serviceClient } from "@/lib/adminDb";
+import { requireAdminMutation, requireAdminSession, serviceClient } from "@/lib/adminDb";
 
 // Owner-only support inbox: list tickets, set status, save a reply.
 // The reply is stored on the ticket and shown to the user in their
@@ -14,7 +14,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  if (!(await requireAdminSession())) return NextResponse.json({ ok: false, error: "Admin session required." }, { status: 403 });
+  if (!(await requireAdminMutation(req))) return NextResponse.json({ ok: false, error: "Admin session required." }, { status: 403 });
   const admin = serviceClient();
   if (!admin) return NextResponse.json({ ok: false, error: "Supabase is not configured." }, { status: 503 });
   const body = (await req.json().catch(() => ({}))) as { id?: string; status?: string; admin_reply?: string };

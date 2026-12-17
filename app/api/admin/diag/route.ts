@@ -3,6 +3,8 @@ import { connection } from "next/server";
 import { ADMIN_COOKIE, verifyAdminSessionToken } from "@/lib/adminAuth";
 import { serviceClient } from "@/lib/quota";
 import { OVERPASS_MIRRORS } from "@/lib/engine/search";
+import { searchApisConfigured } from "@/lib/engine/cse";
+import { groqModelChain, geminiModelChain, isRetryableModelStatus } from "@/lib/engine/modelFallback";
 
 // Owner-only pipeline diagnostics: runs every stage of the lead pipeline
 // LIVE from this server and reports status + timing per stage — no
@@ -61,7 +63,7 @@ export async function GET() {
   stages.push(...overpassStages);
 
   stages.push(await timed("osm api fallback (map.json)", async () => {
-    const res = await fetch("https://api.openstreetmap.org/api/0.6/map.json?bbox=55.2408,25.1748,55.3008,25.2348", {
+    const res = await fetch("https://api.openstreetmap.org/api/0.6/map.json?bbox=55.2658,25.1998,55.2758,25.2098", {
       headers: { "User-Agent": UA, Accept: "application/json" }, signal: AbortSignal.timeout(12000),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -79,7 +81,7 @@ export async function GET() {
 
   stages.push(await timed("gemini key", async () => {
     if (!process.env.GEMINI_API_KEY) return "not set";
-    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash", {
+    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash", {
       headers: { "x-goog-api-key": process.env.GEMINI_API_KEY }, signal: AbortSignal.timeout(8000),
     });
     return `HTTP ${res.status}${res.status === 200 ? " (key valid)" : res.status === 400 || res.status === 403 ? " (key REJECTED — revoked or wrong)" : ""}`;
@@ -90,32 +92,46 @@ export async function GET() {
   // the exact calls the leads route depends on.
   stages.push(await timed("groq generate (tiny)", async () => {
     if (!process.env.GROQ_API_KEY) return "not set";
-    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: process.env.AI_MODEL || "openai/gpt-oss-20b",
-        max_tokens: 5,
-        messages: [{ role: "user", content: "Say ok" }],
-      }),
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}${res.status === 429 ? " (rate limited / quota)" : ""}`);
-    return "HTTP 200 (generation works)";
+    let last = 0;
+    for (const model of groqModelChain(process.env.AI_MODEL)) {
+      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model, max_tokens: 5, messages: [{ role: "user", content: "Say ok" }] }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (res.ok) return `HTTP 200 (generation works, model ${model})`;
+      last = res.status;
+      if (!isRetryableModelStatus(res.status)) break;
+    }
+    throw new Error(`HTTP ${last}${last === 429 ? " (rate limited / quota)" : last === 404 ? " (all fallback models 404 — check AI_MODEL)" : ""}`);
   }));
 
   stages.push(await timed("gemini generate (tiny)", async () => {
     if (!process.env.GEMINI_API_KEY) return "not set";
-    const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST",
-      headers: { "x-goog-api-key": process.env.GEMINI_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify({ contents: [{ parts: [{ text: "Say ok" }] }] }),
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}${res.status === 429 ? " (rate limited / quota)" : ""}`);
-    return "HTTP 200 (generation works)";
+    let last = 0;
+    for (const model of geminiModelChain(process.env.GEMINI_MODEL)) {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "x-goog-api-key": process.env.GEMINI_API_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ contents: [{ parts: [{ text: "Say ok" }] }] }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (res.ok) return `HTTP 200 (generation works, model ${model})`;
+      last = res.status;
+      if (!isRetryableModelStatus(res.status)) break;
+    }
+    throw new Error(`HTTP ${last}${last === 429 ? " (rate limited / quota)" : last === 503 ? " (all fallback models overloaded)" : ""}`);
   }));
+
+  // Official search-API discovery legs (env-gated): configured or not
+  // is the useful signal — a live query would burn the daily quota.
+  stages.push(await timed("google cse discovery (official API)", async () =>
+    searchApisConfigured().googleCse ? "configured — leg active when map/DB coverage is thin" : "not set (GOOGLE_CSE_API_KEY + GOOGLE_CSE_CX) — leg dark",
+  ));
+  stages.push(await timed("brave search discovery (official API)", async () =>
+    searchApisConfigured().brave ? "configured — leg active when map/DB coverage is thin" : "not set (BRAVE_SEARCH_API_KEY) — leg dark",
+  ));
 
   stages.push(await timed("supabase search_cache", async () => {
     const sb = serviceClient();

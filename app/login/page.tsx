@@ -57,6 +57,16 @@ export default function Login() {
     }
     setBusy(true);
     try {
+      // Temp/disposable addresses are blocked (server enforces too).
+      const check = await fetch("/api/auth/email-check", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: email.trim() }),
+      }).then((r) => r.json()).catch(() => ({}));
+      if (check?.disposable) {
+        setMsg("Temporary or disposable email addresses can't log in. Please use your original personal or work email.");
+        return;
+      }
       const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
       if (error) {
         const f = friendlyError(error.message);

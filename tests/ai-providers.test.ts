@@ -76,10 +76,9 @@ describe("generateAiLeads fallback chain", () => {
     assert.ok(result);
     assert.equal(result.provider, "openrouter");
     assert.deepEqual(result.result, [{ company: "Acme Corp" }]);
-    assert.deepEqual(
-      calls.map((c) => (c.url.includes("api.groq.com") ? "groq" : c.url.includes("generativelanguage") ? "gemini" : "openrouter")),
-      ["groq", "gemini", "openrouter"],
-    );
+    // Order preserved; 5xx retries walk each provider's model chain.
+    const kinds = calls.map((c) => (c.url.includes("api.groq.com") ? "groq" : c.url.includes("generativelanguage") ? "gemini" : "openrouter"));
+    assert.deepEqual([...new Set(kinds)], ["groq", "gemini", "openrouter"]);
   });
 
   it("short-circuits on the first provider that answers", async () => {
@@ -114,10 +113,11 @@ describe("generateAiLeads fallback chain", () => {
     const result = await generateAiLeads("prompt", 5000, parseLeads);
     assert.equal(result, null);
     assert.equal(calls.some((c) => c.url.includes("openrouter.ai")), false);
-    assert.deepEqual(
-      calls.map((c) => (c.url.includes("api.groq.com") ? "groq" : "gemini")),
-      ["groq", "gemini"],
-    );
+    // Model fallback chains retry 5xx across models within a provider
+    // (2026-12-17), so groq/gemini each appear once per fallback model.
+    const kinds = calls.map((c) => (c.url.includes("api.groq.com") ? "groq" : "gemini"));
+    assert.ok(kinds.includes("groq") && kinds.includes("gemini"));
+    assert.ok(kinds.indexOf("gemini") > kinds.lastIndexOf("groq"));
   });
 
   it("returns null, never fake output, when every provider fails", async () => {

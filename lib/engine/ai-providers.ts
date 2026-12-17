@@ -11,29 +11,38 @@
 // is key-gated like the others: with no OPENROUTER_API_KEY set, the
 // chain behaves exactly as it did before OpenRouter existed.
 
+import { groqModelChain, geminiModelChain, isRetryableModelStatus } from "./modelFallback.ts";
+
 export const OPENROUTER_DEFAULT_MODEL = "liquid/lfm-2.5-2.6b:free";
 
 export async function groqGenerate(prompt: string, timeoutMs: number): Promise<string | null> {
   const key = process.env.GROQ_API_KEY;
   if (!key) return null;
-  const model = process.env.AI_MODEL || "openai/gpt-oss-20b";
-  try {
-    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        response_format: { type: "json_object" },
-        messages: [{ role: "user", content: prompt }],
-      }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data?.choices?.[0]?.message?.content || null;
-  } catch {
-    return null;
+  const deadline = Date.now() + timeoutMs;
+  for (const model of groqModelChain(process.env.AI_MODEL)) {
+    const left = deadline - Date.now();
+    if (left < 1000) break;
+    try {
+      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        signal: AbortSignal.timeout(left),
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          response_format: { type: "json_object" },
+          messages: [{ role: "user", content: prompt }],
+        }),
+      });
+      if (!res.ok) {
+        if (isRetryableModelStatus(res.status)) continue; // retired model / overload -> next
+        return null;
+      }
+      const data = await res.json();
+      const text = data?.choices?.[0]?.message?.content || null;
+      if (text) return text;
+    } catch { /* timeout/network -> next model if time remains */ }
   }
+  return null;
 }
 
 // Gemini — second AI source (when Groq is down/missing) and the default
@@ -43,26 +52,35 @@ export async function groqGenerate(prompt: string, timeoutMs: number): Promise<s
 export async function geminiGenerate(prompt: string, timeoutMs: number): Promise<string | null> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
-  const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-  const url = process.env.GEMINI_API_URL || `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: "application/json", temperature: 0.3 },
-      }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const parts = data?.candidates?.[0]?.content?.parts;
-    if (!Array.isArray(parts)) return null;
-    return parts.map((p: { text?: string }) => p.text || "").join("");
-  } catch {
-    return null;
+  const deadline = Date.now() + timeoutMs;
+  // GEMINI_API_URL override (mock tests) = single fixed endpoint.
+  const models = process.env.GEMINI_API_URL ? [""] : geminiModelChain(process.env.GEMINI_MODEL);
+  for (const model of models) {
+    const left = deadline - Date.now();
+    if (left < 1000) break;
+    const url = process.env.GEMINI_API_URL || `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        signal: AbortSignal.timeout(left),
+        headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json", temperature: 0.3 },
+        }),
+      });
+      if (!res.ok) {
+        if (isRetryableModelStatus(res.status)) continue; // 503 overload / 404 retired -> next
+        return null;
+      }
+      const data = await res.json();
+      const parts = data?.candidates?.[0]?.content?.parts;
+      if (!Array.isArray(parts)) continue;
+      const text = parts.map((p: { text?: string }) => p.text || "").join("");
+      if (text) return text;
+    } catch { /* timeout/network -> next model if time remains */ }
   }
+  return null;
 }
 
 // Ordered generation chain: Groq -> Gemini -> OpenRouter. Each step

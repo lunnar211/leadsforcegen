@@ -442,6 +442,9 @@ export const BUSINESS_TAG_KEYS = [
   "shop", "office", "craft", "amenity", "healthcare", "leisure",
   "tourism", "industrial", "man_made", "company", "club",
   "social_facility", "emergency",
+  // Taxonomy entries tagged only with these (warehouse, farm, orchard,
+  // quarry, power plant...) were dropped by the business-only filter.
+  "building", "landuse", "power", "aeroway",
 ] as const;
 
 const PHRASE_STOP = new Set([

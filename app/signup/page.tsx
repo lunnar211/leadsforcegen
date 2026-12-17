@@ -12,7 +12,7 @@ export default function Signup() {
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string; age?: string }>({});
   const [msg, setMsg] = useState("");
-  const [confirming] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [resent, setResent] = useState("");
   const router = useRouter();
@@ -56,7 +56,15 @@ export default function Signup() {
         setMsg(json?.error || "Could not create your account. Try again.");
         return;
       }
-      // Account created pre-confirmed: sign in to get the session.
+      // Verified original email only: account is unconfirmed until
+      // the inbox owner clicks the emailed link. No session yet.
+      if (json?.verificationRequired) {
+        setConfirming(true);
+        if (!json.emailSent) {
+          setResent("Account created, but the verification email could not be sent yet. Use Resend below, or contact support.");
+        }
+        return;
+      }
       const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
       if (error || !data.session) {
         setMsg(error?.message || "Account created — please log in.");
@@ -81,7 +89,7 @@ export default function Signup() {
   return (
     <div className="mx-auto w-full max-w-md px-4 py-10 sm:py-14">
       <h1 className="text-3xl font-bold text-fg">Create your LeadsForceGen account</h1>
-      <p className="mt-2 text-sm text-muted">Free plan: 30 leads/day. Upgrade to Pro anytime for unlimited* leads, CSV export and full AI outreach.</p>
+      <p className="mt-2 text-sm text-muted">Free plan: 30 leads/day. Use your original personal or work email — temporary/disposable addresses are blocked, and you must verify your inbox. Upgrade to Pro anytime for unlimited* leads, CSV export and full AI outreach.</p>
 
       {!isSupabaseConfigured && (
         <p className="mt-4 rounded-[var(--radius)] border border-warning bg-warning-bg p-3 text-sm text-warning" role="note">

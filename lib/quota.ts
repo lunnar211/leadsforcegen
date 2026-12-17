@@ -1,6 +1,8 @@
 import "server-only";
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
 import { FREE_DAILY_LEAD_LIMIT, PRO_DAILY_LEAD_LIMIT } from "@/lib/types";
+import { isDisposableEmail } from "@/lib/auth/disposable";
+import { emailGateReason } from "@/lib/auth/emailGate";
 
 // Server-side plan + quota. The client only DISPLAYS what these helpers
 // return; limits are enforced here and in Postgres (consume_daily_quota).
@@ -49,6 +51,17 @@ export async function getAuthUser(req: Request): Promise<User | null> {
   if (!client) return null;
   const { data, error } = await client.auth.getUser(token);
   if (error || !data.user) return null;
+  // Verified-original-email gate: disposable/temp accounts and
+  // unconfirmed password accounts get no API access at all, even if
+  // a session somehow exists (direct Supabase sign-in bypasses the
+  // login page, never this check).
+  const reason = emailGateReason({
+    email: data.user.email,
+    emailConfirmedAt: data.user.email_confirmed_at,
+    provider: (data.user.app_metadata?.provider as string) || null,
+    disposable: data.user.email ? isDisposableEmail(data.user.email) : false,
+  });
+  if (reason !== "ok") return null;
   return data.user;
 }
 

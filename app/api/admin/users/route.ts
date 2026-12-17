@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdminSession, serviceClient } from "@/lib/adminDb";
+import { requireAdminMutation, requireAdminSession, serviceClient } from "@/lib/adminDb";
 
 // Owner-only admin data + user controls. Everything is served by this
 // server route (signed admin session + service role) because RLS gives
@@ -14,10 +14,17 @@ export async function GET() {
   const admin = serviceClient();
   if (!admin) return NextResponse.json({ ok: false, error: "Supabase is not configured." }, { status: 503 });
 
-  const [users, searches, leads, activity, payments] = await Promise.all([
+  const weekAgo = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
+  const [users, searches, leads, totalUsers, proUsers, bannedUsers, newUsers, activity, payments] = await Promise.all([
     admin.from("profiles").select("id, email, plan, role, is_active, created_at").order("created_at", { ascending: false }).limit(200),
     admin.from("searches").select("*", { count: "exact", head: true }),
     admin.from("leads").select("*", { count: "exact", head: true }),
+    // Exact head counts: stats must not silently cap at the 200-row
+    // page above once the user base grows past it.
+    admin.from("profiles").select("*", { count: "exact", head: true }),
+    admin.from("profiles").select("*", { count: "exact", head: true }).eq("plan", "pro"),
+    admin.from("profiles").select("*", { count: "exact", head: true }).eq("is_active", false),
+    admin.from("profiles").select("*", { count: "exact", head: true }).gte("created_at", weekAgo),
     admin.from("activity_log").select("message, created_at").order("created_at", { ascending: false }).limit(15),
     admin
       .from("payments")
@@ -33,10 +40,13 @@ export async function GET() {
     data: {
       users: rows,
       stats: {
-        users: rows.length,
+        users: totalUsers.count ?? rows.length,
         searches: searches.count || 0,
         leads: leads.count || 0,
-        pro: rows.filter((u) => u.plan === "pro").length,
+        pro: proUsers.count ?? rows.filter((u) => u.plan === "pro").length,
+        banned: bannedUsers.count || 0,
+        new7d: newUsers.count || 0,
+        shownUsers: rows.length,
       },
       activity: (activity.data || []).map((a) => a.message as string),
       payments: payments.data || [],
@@ -45,7 +55,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  if (!(await requireAdminSession())) {
+  if (!(await requireAdminMutation(req))) {
     return NextResponse.json({ ok: false, error: "Admin session required." }, { status: 403 });
   }
   const admin = serviceClient();

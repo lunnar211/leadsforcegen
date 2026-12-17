@@ -4,11 +4,13 @@ import { safeFetch } from "@/lib/safe-fetch";
 import { cacheGet, cacheSet } from "@/lib/cache";
 import { queryPlaces, KNOWN_NICHES, matchNicheByTokens, countryBoxFor } from "@/lib/engine/placesDb";
 import { aiVerifyLeads } from "@/lib/engine/verify";
+import { discoverViaSearchApis } from "@/lib/engine/cse";
 import { normalizeNiche } from "@/lib/engine/niche";
 import {
   TAXONOMY,
   taxonomyTerms,
   osmClausesForNiche,
+  candidateTagValues,
   BUSINESS_TAG_KEYS,
 } from "@/lib/engine/taxonomy";
 
@@ -353,6 +355,34 @@ for (const t of TAXONOMY) {
   NICHE_TAGS[t.name] = [...existing, ...t.tags.filter(([k, v]) => !seen.has(`${k}=${v}`))];
 }
 
+// One Overpass mirror attempt. overpass-api.de answers 406 to some
+// datacenter clients on POST; a GET with the same QL is the canonical
+// alternative interface, so 406/405 retries as GET before giving up.
+// Accept */* avoids content-negotiation 406s; Referer identifies us.
+async function overpassFetch(mirror: string, ql: string): Promise<OsmElement[]> {
+  const headers = {
+    "User-Agent": UA,
+    Accept: "*/*",
+    Referer: "https://leadsforcegen.vercel.app/",
+  };
+  let res = await fetch(mirror, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ data: ql }),
+    signal: AbortSignal.timeout(12000),
+  });
+  if (res.status === 406 || res.status === 405) {
+    res = await fetch(`${mirror}?data=${encodeURIComponent(ql)}`, {
+      headers,
+      signal: AbortSignal.timeout(12000),
+    });
+  }
+  if (!res.ok) throw new Error(`overpass ${res.status}`);
+  const data = (await res.json()) as { elements?: OsmElement[] };
+  if (!data.elements?.length) throw new Error("overpass empty");
+  return data.elements;
+}
+
 async function overpass(lat: number, lon: number, niche: string, terms: string[]): Promise<OsmElement[]> {
   const clauses: string[] = [];
   // DENSE-CITY FIX (2026-10-24, measured): the two regex clauses scan
@@ -372,26 +402,14 @@ async function overpass(lat: number, lon: number, niche: string, terms: string[]
   clauses.push(
     ...osmClausesForNiche(niche, tags, terms, { kind: "around", meters: 20000, lat, lon }),
   );
-  const ql = `[out:json][timeout:15];(${clauses.join("")});out center 150;`;
+  const ql = `[out:json][timeout:10];(${clauses.join("")});out center 150;`;
   const mirrors = process.env.OVERPASS_URL
     ? process.env.OVERPASS_URL.split(",").map((s) => s.trim()).filter(Boolean)
     : OVERPASS_MIRRORS;
   // Race ALL mirrors in parallel and take the first good answer. The old
   // sequential loop could stack 3 x 30s timeouts and blow the serverless
   // time budget — that surfaced to users as a "network error".
-  const attempts = mirrors.map(async (mirror): Promise<OsmElement[]> => {
-    // Overpass's canonical interface is POST with a form body.
-    const res = await fetch(mirror, {
-      method: "POST",
-      headers: { "User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body: new URLSearchParams({ data: ql }),
-      signal: AbortSignal.timeout(18000),
-    });
-    if (!res.ok) throw new Error(`overpass ${res.status}`);
-    const data = (await res.json()) as { elements?: OsmElement[] };
-    if (!data.elements) throw new Error("overpass empty");
-    return data.elements;
-  });
+  const attempts = mirrors.map((mirror) => overpassFetch(mirror, ql));
   try {
     return await Promise.any(attempts);
   } catch {
@@ -416,18 +434,7 @@ async function overpassArea(countryCode: string, niche: string): Promise<OsmElem
   const mirrors = process.env.OVERPASS_URL
     ? process.env.OVERPASS_URL.split(",").map((x) => x.trim()).filter(Boolean)
     : OVERPASS_MIRRORS;
-  const attempts = mirrors.map(async (mirror): Promise<OsmElement[]> => {
-    const res = await fetch(mirror, {
-      method: "POST",
-      headers: { "User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body: new URLSearchParams({ data: ql }),
-      signal: AbortSignal.timeout(18000),
-    });
-    if (!res.ok) throw new Error(`overpass ${res.status}`);
-    const data = (await res.json()) as { elements?: OsmElement[] };
-    if (!data.elements?.length) throw new Error("overpass empty");
-    return data.elements;
-  });
+  const attempts = mirrors.map((mirror) => overpassFetch(mirror, ql));
   try {
     return await Promise.any(attempts);
   } catch {
@@ -933,7 +940,12 @@ export async function searchEverywhere(niche: string, location: string, limit: n
     countryWide = Boolean(countryBox && dbPlaces.length > 0);
     let elements: OsmElement[] = [];
     let mapLeg = "none";
-    const cseRows: never[] = [];
+    // Start official search-API discovery IN PARALLEL with the map
+    // race: gated after the race it almost never fired, because the
+    // slow/empty-map searches that need it already exceeded the gate.
+    const discoveryPromise = dbPlaces.length < limit
+      ? discoverViaSearchApis(niche, location, Math.max(limit, 10)).catch(() => [])
+      : Promise.resolve([] as Awaited<ReturnType<typeof discoverViaSearchApis>>);
     // WALL-CLOCK MAP GATE (2026-10-25): a 15s map race starting after
     // 38s of function time leaves no room for route work — skip it and
     // serve DB-only results (or the honest-empty path) instead of
@@ -1008,7 +1020,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       const mapWon = await Promise.race([mapChain, mapCap]);
       elements = mapWon.els;
       mapLeg = mapWon.leg;
-      tlog("map", `leg=${mapLeg} els=${elements.length} cse=${cseRows.length}`);
+      tlog("map", `leg=${mapLeg} els=${elements.length}`);
     }
     const precisePairs = new Set((NICHE_TAGS[niche] || []).map(([k, v]) => `${k}=${v}`));
     const preciseKeys = new Set((NICHE_TAGS[niche] || []).filter(([, v]) => v === "*").map(([k]) => k));
@@ -1020,7 +1032,8 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       const t = el.tags || {};
       const name = t.name;
       if (!name) continue;
-      const tagValues = BUSINESS_TAG_KEYS.map((k) => t[k])
+      const GENERIC_BUILDING = new Set(["yes", "residential", "house", "apartments", "detached", "terrace", "bungalow", "garage", "shed", "roof", "construction"]);
+      const tagValues = BUSINESS_TAG_KEYS.map((k) => (k === "building" && GENERIC_BUILDING.has(t[k] || "") ? "" : t[k]))
         .filter(Boolean)
         .join(" ")
         .toLowerCase()
@@ -1036,8 +1049,17 @@ export async function searchEverywhere(niche: string, location: string, limit: n
         niche === "business"
           ? Boolean(tagValues)
           : Object.entries(t).some(([k, v]) => precisePairs.has(`${k}=${v}`) || preciseKeys.has(k));
-      const matches = precise || terms.some(
-        (term) => tagValues.includes(term) || name.toLowerCase().includes(term),
+      // Unknown occupations: the free-text query matched individual
+      // words / derived tag values, so the candidate filter must use
+      // the same token set — requiring the full typed phrase dropped
+      // nearly every fallback result ("candle makers" -> 0).
+      const matchTerms = [
+        ...terms,
+        ...nicheTokens(niche),
+        ...candidateTagValues(niche).map((v) => v.replace(/_/g, " ")),
+      ];
+      const matches = precise || matchTerms.some(
+        (term) => term.length >= 3 && (tagValues.includes(term) || name.toLowerCase().includes(term)),
       );
       if (!matches) continue;
       const website = t["contact:website"] || t.website;
@@ -1103,6 +1125,41 @@ export async function searchEverywhere(niche: string, location: string, limit: n
           confidence: p.confidence,
         });
       }
+    }
+
+    // SEARCH-API DISCOVERY (2026-12-17): the official Google CSE leg
+    // existed in lib/engine/cse.ts but was never wired in (cseRows was
+    // a hardcoded empty array), so thin map/DB coverage stayed thin
+    // even with a key configured. Now, when map + stored rows do not
+    // fill the request and time remains, both official search APIs
+    // (Google Programmable Search + Brave, env-gated, never HTML
+    // scraping) contribute candidate business WEBSITES; contacts still
+    // come only from each business's own pages in enrichment below.
+    if (candidates.length < limit) {
+      const discovered = await Promise.race([
+        discoveryPromise,
+        new Promise<never[]>((r) => setTimeout(() => r([]), 5000)),
+      ]);
+      const seenNames = new Set(candidates.map((c) => c.name.toLowerCase().replace(/[^a-z0-9]/g, "")));
+      let added = 0;
+      for (const d of discovered) {
+        const dom = domainOf(d.website);
+        const key = d.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (!dom || seenDomains.has(dom) || (key && seenNames.has(key))) continue;
+        seenDomains.add(dom);
+        if (key) seenNames.add(key);
+        candidates.push({
+          el: { id: 0, type: "search-api" },
+          name: d.name,
+          website: d.website,
+          precise: false,
+          distKm: 999,
+          sourceUrl: d.sourceUrl,
+          sourceName: d.sourceName,
+        });
+        added += 1;
+      }
+      tlog("search-api", `discovered=${discovered.length} added=${added}`);
     }
 
     // Rank before spending crawl budget: tag-precise businesses first,

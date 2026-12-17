@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdminSession, serviceClient } from "@/lib/adminDb";
+import { requireAdminMutation, requireAdminSession, serviceClient } from "@/lib/adminDb";
 
 // Owner-only coupon management. Coupons live in their own table (RLS on,
 // no client policies); until the owner runs the latest schema.sql the
@@ -14,7 +14,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  if (!(await requireAdminSession())) return NextResponse.json({ ok: false, error: "Admin session required." }, { status: 403 });
+  if (!(await requireAdminMutation(req))) return NextResponse.json({ ok: false, error: "Admin session required." }, { status: 403 });
   const admin = serviceClient();
   if (!admin) return NextResponse.json({ ok: false, error: "Supabase is not configured." }, { status: 503 });
   const body = (await req.json().catch(() => ({}))) as { action?: string; id?: string; code?: string; percent_off?: number; max_uses?: number | null; active?: boolean };

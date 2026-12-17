@@ -16,7 +16,7 @@ import { isAggregatorUrl, isBlockedUrl } from "@/lib/sources/policy";
 // in-memory per (niche, location) for 6h and a daily counter stops well
 // before the cap; a spent quota degrades to the other sources silently.
 
-export type CseCandidate = { name: string; website: string; sourceUrl: string };
+export type CseCandidate = { name: string; website: string; sourceUrl: string; sourceName: string };
 
 const memCache = new Map<string, { at: number; rows: CseCandidate[] }>();
 let dayKey = "";
@@ -26,6 +26,18 @@ const CACHE_MS = 6 * 3600_000;
 
 export function cseConfigured(): boolean {
   return Boolean(process.env.GOOGLE_CSE_API_KEY && process.env.GOOGLE_CSE_CX);
+}
+
+// Brave Search API — the second official search-API leg (owner's own
+// key, BRAVE_SEARCH_API_KEY). Same contract as CSE: candidate business
+// websites only, contacts still come from the business's own pages.
+// Dark until the key is set in the hosting environment.
+export function braveConfigured(): boolean {
+  return Boolean(process.env.BRAVE_SEARCH_API_KEY);
+}
+
+export function searchApisConfigured(): { googleCse: boolean; brave: boolean } {
+  return { googleCse: cseConfigured(), brave: braveConfigured() };
 }
 
 function cleanName(title: string, host: string): string {
@@ -62,21 +74,83 @@ export async function discoverViaCse(niche: string, location: string, limit: num
     const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
     if (!res.ok) return [];
     const data = (await res.json()) as { items?: { title?: string; link?: string }[] };
-    const out: CseCandidate[] = [];
-    const seenHosts = new Set<string>();
-    for (const item of data.items || []) {
-      const link = item.link || "";
-      if (!link.startsWith("http")) continue;
-      if (isBlockedUrl(link) || isAggregatorUrl(link)) continue; // no socials/directories — own sites only
-      let host = "";
-      try { host = new URL(link).hostname.toLowerCase(); } catch { continue; }
-      if (!host || seenHosts.has(host)) continue;
-      seenHosts.add(host);
-      out.push({ name: cleanName(item.title || "", host), website: `https://${host}`, sourceUrl: link });
-    }
+    const out = parseSearchResults(
+      (data.items || []).map((i) => ({ title: i.title || "", link: i.link || "" })),
+      "Google Programmable Search (official API)",
+    );
     memCache.set(cacheKey, { at: Date.now(), rows: out });
     return out.slice(0, limit);
   } catch {
     return [];
   }
+}
+
+// Shared result filter for every official search-API leg: own business
+// websites only — socials, directories and aggregators are dropped by
+// policy before they can become candidates. Pure + exported for tests.
+export function parseSearchResults(
+  items: { title: string; link: string }[],
+  sourceName: string,
+): CseCandidate[] {
+  const out: CseCandidate[] = [];
+  const seenHosts = new Set<string>();
+  for (const item of items) {
+    const link = item.link || "";
+    if (!link.startsWith("http")) continue;
+    if (isBlockedUrl(link) || isAggregatorUrl(link)) continue;
+    let host = "";
+    try { host = new URL(link).hostname.toLowerCase(); } catch { continue; }
+    if (!host || seenHosts.has(host)) continue;
+    seenHosts.add(host);
+    out.push({ name: cleanName(item.title || "", host), website: `https://${host}`, sourceUrl: link, sourceName });
+  }
+  return out;
+}
+
+const braveCache = new Map<string, { at: number; rows: CseCandidate[] }>();
+
+export async function discoverViaBrave(niche: string, location: string, limit: number): Promise<CseCandidate[]> {
+  if (!braveConfigured()) return [];
+  const cacheKey = `${niche}|${location}`.toLowerCase();
+  const hit = braveCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.rows.slice(0, limit);
+  const q = `${niche} ${location} contact`;
+  try {
+    const res = await fetch(
+      `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=10&safesearch=moderate`,
+      {
+        headers: { "X-Subscription-Token": process.env.BRAVE_SEARCH_API_KEY!, Accept: "application/json" },
+        signal: AbortSignal.timeout(6000),
+      },
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as { web?: { results?: { title?: string; url?: string }[] } };
+    const out = parseSearchResults(
+      (data.web?.results || []).map((r) => ({ title: r.title || "", link: r.url || "" })),
+      "Brave Search (official API)",
+    );
+    braveCache.set(cacheKey, { at: Date.now(), rows: out });
+    return out.slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
+// Both official search-API legs in parallel, deduped by host. Either
+// leg being dark (no key) or failing degrades to the other silently.
+export async function discoverViaSearchApis(niche: string, location: string, limit: number): Promise<CseCandidate[]> {
+  const [cse, brave] = await Promise.all([
+    discoverViaCse(niche, location, limit).catch(() => [] as CseCandidate[]),
+    discoverViaBrave(niche, location, limit).catch(() => [] as CseCandidate[]),
+  ]);
+  const seen = new Set<string>();
+  const out: CseCandidate[] = [];
+  for (const row of [...cse, ...brave]) {
+    const host = row.website.replace(/^https?:\/\//, "").toLowerCase();
+    if (seen.has(host)) continue;
+    seen.add(host);
+    out.push(row);
+    if (out.length >= limit) break;
+  }
+  return out;
 }

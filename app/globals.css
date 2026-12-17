@@ -305,6 +305,31 @@ button,
   50% { opacity: 0.45; }
 }
 
+/* Admin command centre (2026-12-17): smooth tab entry + split bars. */
+.admin-enter {
+  animation: admin-enter 240ms ease both;
+}
+@keyframes admin-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.split-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: var(--border);
+}
+.split-bar > span {
+  display: block;
+  height: 100%;
+  transition: width 400ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-enter { animation: none; }
+  .split-bar > span { transition: none; }
+}
+
 .spinner {
   width: 18px;
   height: 18px;

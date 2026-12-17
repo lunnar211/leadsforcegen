@@ -41,6 +41,25 @@ export function createAdminSessionToken(): string {
   return `${Buffer.from(payload).toString("base64url")}.${sig}`;
 }
 
+// CSRF defence-in-depth for admin mutations: the session cookie is
+// SameSite=Lax (cross-site POSTs do not carry it), and this Origin /
+// Referer same-host check closes the same-site-subdomain gap. Requests
+// with no Origin and no Referer (non-browser clients) are refused for
+// mutations — the admin panel always sends Origin on fetch POSTs.
+export function isSameOriginRequest(req: Request): boolean {
+  let host = "";
+  try { host = new URL(req.url).host; } catch { return false; }
+  const origin = req.headers.get("origin");
+  if (origin) {
+    try { return new URL(origin).host === host; } catch { return false; }
+  }
+  const referer = req.headers.get("referer");
+  if (referer) {
+    try { return new URL(referer).host === host; } catch { return false; }
+  }
+  return false;
+}
+
 export function verifyAdminSessionToken(token: string | undefined): boolean {
   if (!token || !isAdminConfigured()) return false;
   const [payloadB64, sig] = token.split(".");

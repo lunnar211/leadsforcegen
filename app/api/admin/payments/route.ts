@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createClient } from "@supabase/supabase-js";
-import { ADMIN_COOKIE, verifyAdminSessionToken } from "@/lib/adminAuth";
+import { ADMIN_COOKIE, isSameOriginRequest, verifyAdminSessionToken } from "@/lib/adminAuth";
 import { reviewManualPayment } from "@/lib/manualPayments";
 
 // Admin-only review queue for manual payments. Guarded by the same signed
@@ -46,7 +46,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  if (!(await requireAdmin())) {
+  if (!isSameOriginRequest(req) || !(await requireAdmin())) {
     return NextResponse.json({ ok: false, error: "Admin session required." }, { status: 403 });
   }
   const admin = serviceClient();

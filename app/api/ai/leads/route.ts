@@ -174,7 +174,7 @@ async function handlePost(req: Request) {
   // Cache version bumped v7 -> v8 (2026-11-08): v7 entries predate the
   // country-box search, so exact queries (e.g. software/UAE) kept
   // serving the old 20 km desert-center empty result until expiry.
-  const searchKey = `search:v11:${normalizeNiche(niche)}|${where.toLowerCase().trim()}|${limitWanted}`;
+  const searchKey = `search:v12:${normalizeNiche(niche)}|${where.toLowerCase().trim()}|${limitWanted}`;
   let engine = await cacheGet<EngineResult>(searchKey, 6 * 3600_000);
   const fromCache = Boolean(engine);
   if (!engine) {

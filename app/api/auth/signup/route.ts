@@ -4,6 +4,8 @@ import { isDisposableEmail } from "@/lib/auth/disposable";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { blockedResponse, isIpBlocked, recordAbuseEvent } from "@/lib/ip-blocks";
 import { sendTelegram } from "@/lib/telegram";
+import { platformSender } from "@/lib/email/platform";
+import { sendOne } from "@/lib/email/providers";
 
 /**
  * Server-side signup — the ONLY path that creates password accounts.
@@ -26,12 +28,15 @@ import { sendTelegram } from "@/lib/telegram";
  *      (the "I am 18 or older" checkbox); the route rejects the
  *      request without it, because a browser-side check alone is
  *      bypassable. This matches the Terms eligibility rule.
- * The account is created pre-confirmed (email confirmation is OFF by
- * design); the browser then signs in with the same password to get
- * its session, exactly as before. Google OAuth signups are untouched
- * — Google accounts are verified by Google, temp-mail can't pass;
- * the Google button on the signup page is gated by the same
- * checkbox in the UI.
+ * VERIFIED ORIGINAL EMAIL ONLY (2026-12-17 owner rule): the account
+ * is created UNCONFIRMED and a confirmation link is emailed to the
+ * inbox; login/API access stays blocked until the owner of that
+ * inbox clicks it (enforced server-side in lib/quota getAuthUser).
+ * The link is sent via the platform Brevo sender when configured,
+ * otherwise via Supabase's own confirmation mail (resend trigger) —
+ * one of the two must be configured by the owner or the mail cannot
+ * leave. Google OAuth signups are untouched — Google accounts are
+ * verified by Google, temp-mail can't pass.
  */
 export async function POST(req: Request) {
   // IP block check FIRST (fail-open until the owner applies
@@ -98,10 +103,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Signup is not configured." }, { status: 503 });
   }
   const admin = createClient(url, service, { auth: { persistSession: false } });
-  const { error } = await admin.auth.admin.createUser({
+  const site = (process.env.NEXT_PUBLIC_SITE_URL || "https://leadsforcegen.vercel.app").replace(/\/$/, "");
+  // generateLink(type:"signup") creates the user UNCONFIRMED and
+  // returns the confirmation action link without sending mail itself.
+  const { data: linkData, error } = await admin.auth.admin.generateLink({
+    type: "signup",
     email,
     password,
-    email_confirm: true, // confirmation OFF by design — matches previous behaviour
+    options: { redirectTo: `${site}/auth/callback` },
   });
   if (error) {
     if (/already (registered|exists)|duplicate/i.test(error.message)) {
@@ -112,6 +121,40 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
+  const actionLink = linkData?.properties?.action_link || "";
+  let emailSent = false;
+  const sender = platformSender();
+  if (sender && actionLink) {
+    try {
+      await sendOne(
+        { provider: "brevo", apiKey: sender.apiKey },
+        {
+          fromName: "LeadsForceGen",
+          fromEmail: sender.fromEmail,
+          to: email,
+          subject: "Verify your email — LeadsForceGen",
+          html: `<p>Welcome to LeadsForceGen.</p><p>Please verify this is your original email address by opening the link below:</p><p><a href="${actionLink}">Verify my email</a></p><p>If you did not create this account, ignore this email.</p>`,
+          text: `Welcome to LeadsForceGen. Verify your original email address: ${actionLink} If you did not create this account, ignore this email.`,
+          attachments: [],
+        },
+      );
+      emailSent = true;
+    } catch { /* fall through to Supabase mail below */ }
+  }
+  if (!emailSent) {
+    // Supabase's own confirmation mail (needs Confirm email + SMTP
+    // configured in the Supabase dashboard by the owner).
+    const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    if (anon) {
+      const anonClient = createClient(url, anon, { auth: { persistSession: false } });
+      const { error: resendErr } = await anonClient.auth.resend({
+        type: "signup",
+        email,
+        options: { emailRedirectTo: `${site}/auth/callback` },
+      });
+      emailSent = !resendErr;
+    }
+  }
   // Fail-open admin alert: scheduled with after() so it runs after
   // the response is sent (zero latency for the user) AND the
   // serverless runtime guarantees it executes — a bare floating
@@ -119,5 +162,5 @@ export async function POST(req: Request) {
   // — no password or token, ever. New accounts are free by design,
   // hence "(free)".
   after(() => sendTelegram(`New signup: ${email} (free) at ${new Date().toISOString()}`));
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, verificationRequired: true, emailSent });
 }
