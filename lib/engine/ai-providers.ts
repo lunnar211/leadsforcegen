@@ -11,7 +11,8 @@
 // is key-gated like the others: with no OPENROUTER_API_KEY set, the
 // chain behaves exactly as it did before OpenRouter existed.
 
-import { groqModelChain, geminiModelChain, isRetryableModelStatus } from "./modelFallback.ts";
+import { groqModelChain, isRetryableModelStatus } from "./modelFallback.ts";
+import { geminiCallChain } from "./gemini.ts";
 
 export const OPENROUTER_DEFAULT_MODEL = "liquid/lfm-2.5-2.6b:free";
 
@@ -54,7 +55,12 @@ export async function geminiGenerate(prompt: string, timeoutMs: number): Promise
   if (!key) return null;
   const deadline = Date.now() + timeoutMs;
   // GEMINI_API_URL override (mock tests) = single fixed endpoint.
-  const models = process.env.GEMINI_API_URL ? [""] : geminiModelChain(process.env.GEMINI_MODEL);
+  // Otherwise model discovery first: a valid key with a retired model
+  // 404s (seen live), so list generateContent models and pick a real
+  // one before generating. Discovery is cached 1h, budget-capped.
+  const models = process.env.GEMINI_API_URL
+    ? [""]
+    : (await geminiCallChain(key, Math.min(4000, Math.max(1000, timeoutMs / 3)))).chain;
   for (const model of models) {
     const left = deadline - Date.now();
     if (left < 1000) break;

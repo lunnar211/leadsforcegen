@@ -2,28 +2,28 @@ import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { ADMIN_COOKIE, verifyAdminSessionToken } from "@/lib/adminAuth";
 import { serviceClient } from "@/lib/quota";
-import { OVERPASS_MIRRORS } from "@/lib/engine/search";
 import { searchApisConfigured } from "@/lib/engine/cse";
-import { groqModelChain, geminiModelChain, isRetryableModelStatus } from "@/lib/engine/modelFallback";
+import { groqModelChain, isRetryableModelStatus } from "@/lib/engine/modelFallback";
+import { classifyHttp, makeCheck, safeSnippet, type HealthCheck } from "@/lib/engine/health";
+import { OVERPASS_REGISTRY, OVERPASS_UA, breakerState } from "@/lib/engine/overpass";
+import { discoverGeminiModels, pickGeminiModel } from "@/lib/engine/gemini";
+import { taxonomyCoverage } from "@/lib/engine/leadJobs";
 
-// Owner-only pipeline diagnostics: runs every stage of the lead pipeline
-// LIVE from this server and reports status + timing per stage — no
-// secrets, only whether each key/source answers. This is how "the search
-// returned samples" gets traced to the exact failing stage.
+// Owner-only pipeline diagnostics with the explicit health model
+// (2026-12-17): HEALTHY / DEGRADED / EMPTY_RESULT /
+// CONFIGURED_UNVERIFIED / UNCONFIGURED / RATE_LIMITED / UNAVAILABLE /
+// AUTHENTICATION_FAILED / MODEL_UNAVAILABLE / INVALID_RESPONSE /
+// FAILING / DISABLED. Service health is separate from coverage:
+// 200 + 0 elements is EMPTY_RESULT, a configured-but-untested key is
+// CONFIGURED_UNVERIFIED, an absent optional key is UNCONFIGURED.
+// Overpass endpoints are probed SEQUENTIALLY, never raced.
 export const maxDuration = 60;
+const UA = OVERPASS_UA;
 
-const UA = "LeadForge/1.0 (leadsforcegen.vercel.app)";
-
-type Stage = { stage: string; ok: boolean; ms: number; detail: string };
-
-async function timed(stage: string, run: () => Promise<string>): Promise<Stage> {
-  const t0 = Date.now();
-  try {
-    const detail = await run();
-    return { stage, ok: true, ms: Date.now() - t0, detail };
-  } catch (e) {
-    return { stage, ok: false, ms: Date.now() - t0, detail: e instanceof Error ? e.message.slice(0, 160) : "error" };
-  }
+type Stage = HealthCheck & { stage: string; ok: boolean; ms: number };
+function stage(c: HealthCheck): Stage {
+  const ok = ["HEALTHY", "DEGRADED", "EMPTY_RESULT", "CONFIGURED_UNVERIFIED", "UNCONFIGURED", "DISABLED"].includes(c.status);
+  return { ...c, stage: `${c.provider} (${c.endpoint})`, ok, ms: c.latencyMs };
 }
 
 export async function GET() {
@@ -32,113 +32,169 @@ export async function GET() {
   if (!verifyAdminSessionToken(store.get(ADMIN_COOKIE)?.value)) {
     return Response.json({ ok: false, error: "Owner sign-in required." }, { status: 403 });
   }
-
   const stages: Stage[] = [];
+  const push = (c: HealthCheck) => stages.push(stage(c));
 
-  stages.push(await timed("geocode (Nominatim)", async () => {
-    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent("Dubai")}`, {
-      headers: { "User-Agent": UA }, signal: AbortSignal.timeout(8000),
-    });
-    const data = (await res.json().catch(() => [])) as unknown[];
-    return `HTTP ${res.status}, ${Array.isArray(data) ? data.length : 0} result(s)`;
-  }));
+  // Nominatim geocode
+  {
+    const t0 = Date.now();
+    try {
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent("Dubai")}`, {
+        headers: { "User-Agent": UA }, signal: AbortSignal.timeout(8000),
+      });
+      const data = (await res.json().catch(() => null)) as unknown[] | null;
+      const valid = Array.isArray(data);
+      const c = classifyHttp({ httpStatus: res.status, latencyMs: Date.now() - t0, validJson: valid, elementCount: valid ? data.length : null });
+      push(makeCheck({ provider: "geocode", endpoint: "nominatim.openstreetmap.org", checkType: "geocode", status: c.status, httpStatus: res.status, latencyMs: Date.now() - t0, schemaOk: valid, errorCategory: c.errorCategory, detail: `HTTP ${res.status}, ${valid ? data.length : 0} result(s)`, recommendedAction: c.recommendedAction, retryAfterMs: null }));
+    } catch (e) {
+      push(makeCheck({ provider: "geocode", endpoint: "nominatim.openstreetmap.org", checkType: "geocode", status: "UNAVAILABLE", httpStatus: null, latencyMs: Date.now() - t0, schemaOk: null, errorCategory: "network", detail: safeSnippet(e instanceof Error ? e.message : "network error"), recommendedAction: "Check outbound network / Nominatim status.", retryAfterMs: null }));
+    }
+  }
 
+  // Overpass registry — sequential probes, disabled endpoints reported
+  // as DISABLED without being called.
   const ql = `[out:json][timeout:15];(nwr["amenity"="dentist"](around:20000,25.2048,55.2708););out center 5;`;
-  // All mirrors in parallel (sequential timeouts could exceed the 60s
-  // budget), and a non-200 answer counts as a FAILED stage — an HTTP 406
-  // with 0 elements must not read as "ok".
-  const overpassStages = await Promise.all(OVERPASS_MIRRORS.map((mirror) =>
-    timed(`overpass (${new URL(mirror).hostname})`, async () => {
-      const res = await fetch(mirror, {
+  for (const ep of [...OVERPASS_REGISTRY].sort((a, b) => a.priority - b.priority)) {
+    const host = new URL(ep.url).hostname;
+    if (!ep.enabled) {
+      push(makeCheck({ provider: "overpass", endpoint: host, checkType: "query", status: "DISABLED", httpStatus: null, latencyMs: 0, schemaOk: null, errorCategory: null, detail: ep.note, recommendedAction: "Re-enable only after connectivity is verified.", retryAfterMs: null }));
+      continue;
+    }
+    const t0 = Date.now();
+    try {
+      const res = await fetch(ep.url, {
         method: "POST",
         headers: { "User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
         body: new URLSearchParams({ data: ql }),
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(ep.emergencyOnly ? 12000 : 8000),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const latencyMs = Date.now() - t0;
+      if (!res.ok) {
+        const body = safeSnippet(await res.text().catch(() => ""));
+        const c = classifyHttp({ httpStatus: res.status, latencyMs });
+        push(makeCheck({ provider: "overpass", endpoint: host, checkType: "query", status: c.status, httpStatus: res.status, latencyMs, schemaOk: null, errorCategory: c.errorCategory, detail: `HTTP ${res.status}${body ? ` — ${body}` : ""}${ep.emergencyOnly ? " (emergency-only)" : ""}`, recommendedAction: c.recommendedAction, retryAfterMs: res.status === 406 ? 600_000 : res.status === 429 ? 120_000 : null }));
+        continue;
+      }
       const data = (await res.json().catch(() => null)) as { elements?: unknown[] } | null;
-      return `HTTP 200, ${data?.elements ? data.elements.length : 0} element(s)`;
-    }),
-  ));
-  stages.push(...overpassStages);
+      const valid = Boolean(data && Array.isArray(data.elements));
+      const c = classifyHttp({ httpStatus: res.status, latencyMs, validJson: valid, elementCount: valid ? data!.elements!.length : null });
+      const b = breakerState(ep.id);
+      push(makeCheck({ provider: "overpass", endpoint: host, checkType: "query", status: c.status, httpStatus: res.status, latencyMs, schemaOk: valid, errorCategory: c.errorCategory, detail: `HTTP 200, ${valid ? data!.elements!.length : 0} element(s)${ep.emergencyOnly ? " (emergency-only)" : ""}${b.failures ? `, breaker failures ${b.failures}` : ""}`, recommendedAction: c.recommendedAction, retryAfterMs: null }));
+    } catch (e) {
+      push(makeCheck({ provider: "overpass", endpoint: host, checkType: "query", status: "UNAVAILABLE", httpStatus: null, latencyMs: Date.now() - t0, schemaOk: null, errorCategory: "network", detail: safeSnippet(e instanceof Error ? e.message : "network error"), recommendedAction: "Endpoint unreachable — cooldown + fallback.", retryAfterMs: null }));
+    }
+  }
 
-  stages.push(await timed("osm api fallback (map.json)", async () => {
-    const res = await fetch("https://api.openstreetmap.org/api/0.6/map.json?bbox=55.2658,25.1998,55.2758,25.2098", {
-      headers: { "User-Agent": UA, Accept: "application/json" }, signal: AbortSignal.timeout(12000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json().catch(() => null)) as { elements?: unknown[] } | null;
-    return `HTTP 200, ${data?.elements ? data.elements.length : 0} element(s)`;
-  }));
+  // OSM API fallback (small bbox only — never a bulk map request)
+  {
+    const t0 = Date.now();
+    try {
+      const res = await fetch("https://api.openstreetmap.org/api/0.6/map.json?bbox=55.2658,25.1998,55.2758,25.2098", {
+        headers: { "User-Agent": UA, Accept: "application/json" }, signal: AbortSignal.timeout(12000),
+      });
+      const latencyMs = Date.now() - t0;
+      if (!res.ok) {
+        const c = classifyHttp({ httpStatus: res.status, latencyMs });
+        push(makeCheck({ provider: "osm-api-fallback", endpoint: "api.openstreetmap.org", checkType: "map.json", status: c.status, httpStatus: res.status, latencyMs, schemaOk: null, errorCategory: c.errorCategory, detail: `HTTP ${res.status}`, recommendedAction: c.recommendedAction, retryAfterMs: null }));
+      } else {
+        const data = (await res.json().catch(() => null)) as { elements?: unknown[] } | null;
+        const valid = Boolean(data && Array.isArray(data.elements));
+        const c = classifyHttp({ httpStatus: res.status, latencyMs, validJson: valid, elementCount: valid ? data!.elements!.length : null });
+        push(makeCheck({ provider: "osm-api-fallback", endpoint: "api.openstreetmap.org", checkType: "map.json", status: c.status, httpStatus: res.status, latencyMs, schemaOk: valid, errorCategory: c.errorCategory, detail: `HTTP 200, ${valid ? data!.elements!.length : 0} element(s) in the small probe bbox`, recommendedAction: c.recommendedAction, retryAfterMs: null }));
+      }
+    } catch (e) {
+      push(makeCheck({ provider: "osm-api-fallback", endpoint: "api.openstreetmap.org", checkType: "map.json", status: "UNAVAILABLE", httpStatus: null, latencyMs: Date.now() - t0, schemaOk: null, errorCategory: "network", detail: safeSnippet(e instanceof Error ? e.message : "network error"), recommendedAction: "Fallback unreachable.", retryAfterMs: null }));
+    }
+  }
 
-  stages.push(await timed("groq key", async () => {
-    if (!process.env.GROQ_API_KEY) return "not set";
-    const res = await fetch("https://api.groq.com/openai/v1/models", {
-      headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}` }, signal: AbortSignal.timeout(8000),
-    });
-    return `HTTP ${res.status}${res.status === 200 ? " (key valid)" : res.status === 401 ? " (key REJECTED — revoked or wrong)" : ""}`;
-  }));
-
-  stages.push(await timed("gemini key", async () => {
-    if (!process.env.GEMINI_API_KEY) return "not set";
-    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash", {
-      headers: { "x-goog-api-key": process.env.GEMINI_API_KEY }, signal: AbortSignal.timeout(8000),
-    });
-    return `HTTP ${res.status}${res.status === 200 ? " (key valid)" : res.status === 400 || res.status === 403 ? " (key REJECTED — revoked or wrong)" : ""}`;
-  }));
-
-  // Key validity (GET) does not prove generation works — a key can be
-  // valid but rate-limited or out of quota. These tiny generations test
-  // the exact calls the leads route depends on.
-  stages.push(await timed("groq generate (tiny)", async () => {
-    if (!process.env.GROQ_API_KEY) return "not set";
-    let last = 0;
+  // Groq: key + real tiny generation (separate signals)
+  if (!process.env.GROQ_API_KEY) {
+    push(makeCheck({ provider: "groq", endpoint: "api.groq.com", checkType: "generate", status: "UNCONFIGURED", httpStatus: null, latencyMs: 0, schemaOk: null, errorCategory: null, detail: "GROQ_API_KEY not set", recommendedAction: "Owner sets the key in the hosting environment.", retryAfterMs: null }));
+  } else {
+    const t0 = Date.now();
+    let last = 0; let done = false;
     for (const model of groqModelChain(process.env.AI_MODEL)) {
-      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model, max_tokens: 5, messages: [{ role: "user", content: "Say ok" }] }),
-        signal: AbortSignal.timeout(10000),
-      });
-      if (res.ok) return `HTTP 200 (generation works, model ${model})`;
-      last = res.status;
-      if (!isRetryableModelStatus(res.status)) break;
+      try {
+        const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ model, max_tokens: 5, messages: [{ role: "user", content: "Say ok" }] }),
+          signal: AbortSignal.timeout(10000),
+        });
+        last = res.status;
+        if (res.ok) {
+          push(makeCheck({ provider: "groq", endpoint: "api.groq.com", checkType: "generate", status: Date.now() - t0 > 5000 ? "DEGRADED" : "HEALTHY", httpStatus: 200, latencyMs: Date.now() - t0, schemaOk: true, errorCategory: null, detail: `Generation works (model ${model})`, recommendedAction: "None.", retryAfterMs: null }));
+          done = true; break;
+        }
+        if (!isRetryableModelStatus(res.status)) break;
+      } catch { last = 0; break; }
     }
-    throw new Error(`HTTP ${last}${last === 429 ? " (rate limited / quota)" : last === 404 ? " (all fallback models 404 — check AI_MODEL)" : ""}`);
-  }));
-
-  stages.push(await timed("gemini generate (tiny)", async () => {
-    if (!process.env.GEMINI_API_KEY) return "not set";
-    let last = 0;
-    for (const model of geminiModelChain(process.env.GEMINI_MODEL)) {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: "POST",
-        headers: { "x-goog-api-key": process.env.GEMINI_API_KEY, "Content-Type": "application/json" },
-        body: JSON.stringify({ contents: [{ parts: [{ text: "Say ok" }] }] }),
-        signal: AbortSignal.timeout(10000),
-      });
-      if (res.ok) return `HTTP 200 (generation works, model ${model})`;
-      last = res.status;
-      if (!isRetryableModelStatus(res.status)) break;
+    if (!done) {
+      const c = classifyHttp({ httpStatus: last || null, latencyMs: Date.now() - t0, networkError: !last });
+      push(makeCheck({ provider: "groq", endpoint: "api.groq.com", checkType: "generate", status: c.status, httpStatus: last || null, latencyMs: Date.now() - t0, schemaOk: null, errorCategory: c.errorCategory, detail: `Generation failed, last HTTP ${last || "network"}`, recommendedAction: c.recommendedAction, retryAfterMs: last === 429 ? 60_000 : null }));
     }
-    throw new Error(`HTTP ${last}${last === 429 ? " (rate limited / quota)" : last === 503 ? " (all fallback models overloaded)" : ""}`);
-  }));
+  }
 
-  // Official search-API discovery legs (env-gated): configured or not
-  // is the useful signal — a live query would burn the daily quota.
-  stages.push(await timed("google cse discovery (official API)", async () =>
-    searchApisConfigured().googleCse ? "configured — leg active when map/DB coverage is thin" : "not set (GOOGLE_CSE_API_KEY + GOOGLE_CSE_CX) — leg dark",
-  ));
-  stages.push(await timed("brave search discovery (official API)", async () =>
-    searchApisConfigured().brave ? "configured — leg active when map/DB coverage is thin" : "not set (BRAVE_SEARCH_API_KEY) — leg dark",
-  ));
+  // Gemini: discovery -> selection -> real tiny generation. Healthy
+  // only when auth + model exists + supports generateContent + a real
+  // generation succeeds. A valid key alone is never "healthy".
+  if (!process.env.GEMINI_API_KEY) {
+    push(makeCheck({ provider: "gemini", endpoint: "generativelanguage.googleapis.com", checkType: "discover+generate", status: "UNCONFIGURED", httpStatus: null, latencyMs: 0, schemaOk: null, errorCategory: null, detail: "GEMINI_API_KEY not set", recommendedAction: "Owner sets the key in the hosting environment.", retryAfterMs: null }));
+  } else {
+    const t0 = Date.now();
+    try {
+      const { models, httpStatus } = await discoverGeminiModels(process.env.GEMINI_API_KEY, 8000);
+      const picked = pickGeminiModel(models, process.env.GEMINI_MODEL);
+      if (httpStatus !== 200) {
+        const c = classifyHttp({ httpStatus, latencyMs: Date.now() - t0 });
+        push(makeCheck({ provider: "gemini", endpoint: "generativelanguage.googleapis.com", checkType: "discover", status: c.status, httpStatus, latencyMs: Date.now() - t0, schemaOk: null, errorCategory: c.errorCategory, detail: `Model list HTTP ${httpStatus}`, recommendedAction: c.recommendedAction, retryAfterMs: null }));
+      } else if (!picked) {
+        push(makeCheck({ provider: "gemini", endpoint: "generativelanguage.googleapis.com", checkType: "discover", status: "MODEL_UNAVAILABLE", httpStatus, latencyMs: Date.now() - t0, schemaOk: true, errorCategory: "no_generate_content_model", detail: `Key valid, ${models.length} model(s) listed, none supports generateContent for the configured selection.`, recommendedAction: "MODEL_UNAVAILABLE: check GEMINI_MODEL / API version; Groq fallback serves.", retryAfterMs: null }));
+      } else {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${picked}:generateContent`, {
+          method: "POST",
+          headers: { "x-goog-api-key": process.env.GEMINI_API_KEY, "Content-Type": "application/json" },
+          body: JSON.stringify({ contents: [{ parts: [{ text: "Say ok" }] }] }),
+          signal: AbortSignal.timeout(10000),
+        });
+        const latencyMs = Date.now() - t0;
+        if (res.ok) {
+          push(makeCheck({ provider: "gemini", endpoint: "generativelanguage.googleapis.com", checkType: "discover+generate", status: latencyMs > 5000 ? "DEGRADED" : "HEALTHY", httpStatus: 200, latencyMs, schemaOk: true, errorCategory: null, detail: `Discovery OK (${models.length} models), selected ${picked}, generation works`, recommendedAction: "None.", retryAfterMs: null }));
+        } else {
+          const c = classifyHttp({ httpStatus: res.status, latencyMs });
+          push(makeCheck({ provider: "gemini", endpoint: "generativelanguage.googleapis.com", checkType: "generate", status: res.status === 404 ? "MODEL_UNAVAILABLE" : c.status, httpStatus: res.status, latencyMs, schemaOk: null, errorCategory: c.errorCategory, detail: `Selected ${picked} but generation HTTP ${res.status}`, recommendedAction: res.status === 404 ? "MODEL_UNAVAILABLE: configured model not available at this API version — discovery required; Groq fallback serves." : c.recommendedAction, retryAfterMs: res.status === 429 ? 60_000 : null }));
+        }
+      }
+    } catch (e) {
+      push(makeCheck({ provider: "gemini", endpoint: "generativelanguage.googleapis.com", checkType: "discover+generate", status: "UNAVAILABLE", httpStatus: null, latencyMs: Date.now() - t0, schemaOk: null, errorCategory: "network", detail: safeSnippet(e instanceof Error ? e.message : "network error"), recommendedAction: "Groq fallback serves.", retryAfterMs: null }));
+    }
+  }
 
-  stages.push(await timed("supabase search_cache", async () => {
+  // Search APIs: configured-but-untested is CONFIGURED_UNVERIFIED
+  // (a live probe would burn daily quota), absent is UNCONFIGURED.
+  const cfg = searchApisConfigured();
+  push(makeCheck({ provider: "google-cse", endpoint: "customsearch.googleapis.com", checkType: "config", status: cfg.googleCse ? "CONFIGURED_UNVERIFIED" : "UNCONFIGURED", httpStatus: null, latencyMs: 0, schemaOk: null, errorCategory: null, detail: cfg.googleCse ? "GOOGLE_CSE_API_KEY + GOOGLE_CSE_CX set; not probed live (quota care) — leg activates when map/DB coverage is thin" : "GOOGLE_CSE_API_KEY + GOOGLE_CSE_CX not set — leg dark", recommendedAction: cfg.googleCse ? "None; first real search verifies it." : "Optional: owner sets both env vars.", retryAfterMs: null }));
+  push(makeCheck({ provider: "brave-search", endpoint: "api.search.brave.com", checkType: "config", status: cfg.brave ? "CONFIGURED_UNVERIFIED" : "UNCONFIGURED", httpStatus: null, latencyMs: 0, schemaOk: null, errorCategory: null, detail: cfg.brave ? "BRAVE_SEARCH_API_KEY set; not probed live" : "BRAVE_SEARCH_API_KEY not set — optional leg dark, not a failure", recommendedAction: cfg.brave ? "None." : "Optional: owner sets BRAVE_SEARCH_API_KEY.", retryAfterMs: null }));
+
+  // Supabase search_cache: small health query only
+  {
+    const t0 = Date.now();
     const sb = serviceClient();
-    if (!sb) return "service client not configured";
-    const { error } = await sb.from("search_cache").select("cache_key").limit(1);
-    return error ? `error: ${error.message.slice(0, 120)}` : "table reachable";
-  }));
+    if (!sb) {
+      push(makeCheck({ provider: "supabase", endpoint: "search_cache", checkType: "query", status: "UNCONFIGURED", httpStatus: null, latencyMs: 0, schemaOk: null, errorCategory: null, detail: "Service client not configured", recommendedAction: "Owner checks Supabase env vars.", retryAfterMs: null }));
+    } else {
+      const { error } = await sb.from("search_cache").select("cache_key").limit(1);
+      const latencyMs = Date.now() - t0;
+      push(makeCheck({ provider: "supabase", endpoint: "search_cache", checkType: "query", status: error ? "FAILING" : latencyMs > 5000 ? "DEGRADED" : "HEALTHY", httpStatus: null, latencyMs, schemaOk: !error, errorCategory: error ? "db" : null, detail: error ? safeSnippet(error.message, 120) : "Table reachable (small probe query)", recommendedAction: error ? "Check table/RLS/service key." : "None.", retryAfterMs: null }));
+    }
+  }
 
-  return Response.json({ ok: true, at: new Date().toISOString(), stages });
+  const tax = taxonomyCoverage();
+  return Response.json({
+    ok: true,
+    at: new Date().toISOString(),
+    taxonomy: tax,
+    attribution: "Map data © OpenStreetMap contributors, ODbL 1.0",
+    stages,
+  });
 }

@@ -6,6 +6,7 @@ import { queryPlaces, KNOWN_NICHES, matchNicheByTokens, countryBoxFor } from "@/
 import { aiVerifyLeads } from "@/lib/engine/verify";
 import { discoverViaSearchApis } from "@/lib/engine/cse";
 import { normalizeNiche } from "@/lib/engine/niche";
+import { queryOverpass, OVERPASS_REGISTRY } from "@/lib/engine/overpass";
 import {
   TAXONOMY,
   taxonomyTerms,
@@ -31,18 +32,11 @@ import type { Lead } from "@/lib/types";
 // caller falls back to the next source — this function never throws.
 
 const UA = "LeadForge/1.0 (leadsforcegen.vercel.app)";
-// Full-planet Overpass instances, raced in parallel. As of 2026-10-22 the
-// original three are unreliable from datacenter IPs (overpass-api.de
-// answers HTTP 406 — an nginx-level block — and kumi/private.coffee time
-// out), so the list is wider and the OSM API fallback below covers the
-// case where every mirror fails. Exported for the diagnostics endpoint.
-export const OVERPASS_MIRRORS = [
-  "https://overpass-api.de/api/interpreter",
-  "https://overpass.kumi.systems/api/interpreter",
-  "https://overpass.private.coffee/api/interpreter",
-  "https://overpass.nchc.org.tw/api/interpreter",
-  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
-];
+// Endpoint registry lives in lib/engine/overpass.ts (priority order,
+// circuit breakers, NCHC disabled, mail.ru emergency-only). Mirrors
+// are tried SEQUENTIALLY — the same query is never raced to all of
+// them at once (fair use + the 2026-12-17 master prompt).
+export const OVERPASS_MIRRORS = OVERPASS_REGISTRY.filter((e) => e.enabled).map((e) => e.url);
 
 type OsmElement = {
   id: number;
@@ -355,32 +349,12 @@ for (const t of TAXONOMY) {
   NICHE_TAGS[t.name] = [...existing, ...t.tags.filter(([k, v]) => !seen.has(`${k}=${v}`))];
 }
 
-// One Overpass mirror attempt. overpass-api.de answers 406 to some
-// datacenter clients on POST; a GET with the same QL is the canonical
-// alternative interface, so 406/405 retries as GET before giving up.
-// Accept */* avoids content-negotiation 406s; Referer identifies us.
-async function overpassFetch(mirror: string, ql: string): Promise<OsmElement[]> {
-  const headers = {
-    "User-Agent": UA,
-    Accept: "*/*",
-    Referer: "https://leadsforcegen.vercel.app/",
-  };
-  let res = await fetch(mirror, {
-    method: "POST",
-    headers: { ...headers, "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ data: ql }),
-    signal: AbortSignal.timeout(12000),
-  });
-  if (res.status === 406 || res.status === 405) {
-    res = await fetch(`${mirror}?data=${encodeURIComponent(ql)}`, {
-      headers,
-      signal: AbortSignal.timeout(12000),
-    });
-  }
-  if (!res.ok) throw new Error(`overpass ${res.status}`);
-  const data = (await res.json()) as { elements?: OsmElement[] };
-  if (!data.elements?.length) throw new Error("overpass empty");
-  return data.elements;
+// Sequential registry query: first endpoint with elements wins;
+// EMPTY_RESULT is coverage (try next), 406/429/5xx cool the endpoint
+// down. Total budget keeps geocode+map+enrichment inside 60s.
+async function overpassQuery(ql: string): Promise<OsmElement[]> {
+  const { elements } = await queryOverpass<OsmElement>(ql, { totalBudgetMs: 14000, attemptTimeoutMs: 7000, maxAttempts: 4 });
+  return elements;
 }
 
 async function overpass(lat: number, lon: number, niche: string, terms: string[]): Promise<OsmElement[]> {
@@ -403,18 +377,7 @@ async function overpass(lat: number, lon: number, niche: string, terms: string[]
     ...osmClausesForNiche(niche, tags, terms, { kind: "around", meters: 20000, lat, lon }),
   );
   const ql = `[out:json][timeout:10];(${clauses.join("")});out center 150;`;
-  const mirrors = process.env.OVERPASS_URL
-    ? process.env.OVERPASS_URL.split(",").map((s) => s.trim()).filter(Boolean)
-    : OVERPASS_MIRRORS;
-  // Race ALL mirrors in parallel and take the first good answer. The old
-  // sequential loop could stack 3 x 30s timeouts and blow the serverless
-  // time budget — that surfaced to users as a "network error".
-  const attempts = mirrors.map((mirror) => overpassFetch(mirror, ql));
-  try {
-    return await Promise.any(attempts);
-  } catch {
-    return [];
-  }
+  return overpassQuery(ql);
 }
 
 // Whole-country Overpass leg (2026-12-16): countries outside the
@@ -431,15 +394,7 @@ async function overpassArea(countryCode: string, niche: string): Promise<OsmElem
   // free-text tag-value/name clauses when the occupation is unknown.
   const clauses = osmClausesForNiche(niche, tags, nicheTerms(niche), { kind: "area" }).join("");
   const ql = `[out:json][timeout:15];area["ISO3166-1"="${countryCode}"]["boundary"="administrative"]->.a;(${clauses});out center 150;`;
-  const mirrors = process.env.OVERPASS_URL
-    ? process.env.OVERPASS_URL.split(",").map((x) => x.trim()).filter(Boolean)
-    : OVERPASS_MIRRORS;
-  const attempts = mirrors.map((mirror) => overpassFetch(mirror, ql));
-  try {
-    return await Promise.any(attempts);
-  } catch {
-    return [];
-  }
+  return overpassQuery(ql);
 }
 
 // Last-resort POI source: the official OpenStreetMap API's map call.

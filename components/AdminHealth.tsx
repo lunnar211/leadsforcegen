@@ -6,7 +6,7 @@ import { useState } from "react";
 // geocoding, the map-data mirrors, the OSM API fallback, AI key validity
 // AND tiny generation tests, and the cache table. This is the same X-ray
 // used to trace the "search returns samples" problem to the map mirrors.
-type Stage = { stage: string; ok: boolean; ms: number; detail: string };
+type Stage = { stage: string; ok: boolean; ms: number; detail: string; status?: string; recommendedAction?: string };
 
 export default function AdminHealth() {
   const [stages, setStages] = useState<Stage[] | null>(null);
@@ -29,7 +29,7 @@ export default function AdminHealth() {
     } finally { setRunning(false); }
   }
 
-  const bad = stages ? stages.filter((s) => !s.ok).length : 0;
+  const bad = stages ? stages.filter((s) => !s.ok).length : 0; // EMPTY_RESULT / UNCONFIGURED / DISABLED are not failures
 
   return (
     <section aria-label="System health">
@@ -60,10 +60,10 @@ export default function AdminHealth() {
               <tr key={s.stage} className="border-t border-border">
                 <td className="p-3 text-fg whitespace-nowrap">{s.stage}</td>
                 <td className="p-3">
-                  <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${s.ok ? "bg-success-bg text-success" : "bg-danger-bg text-danger"}`}>{s.ok ? "OK" : "FAILING"}</span>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${s.ok ? "bg-success-bg text-success" : "bg-danger-bg text-danger"}`}>{s.status ?? (s.ok ? "OK" : "FAILING")}</span>
                 </td>
                 <td className="p-3 whitespace-nowrap">{s.ms} ms</td>
-                <td className="p-3 text-muted">{s.detail}</td>
+                <td className="p-3 text-muted">{s.detail}{s.recommendedAction && s.recommendedAction !== "None." ? <span className="block text-xs mt-1">Action: {s.recommendedAction}</span> : null}</td>
               </tr>))}
             </tbody>
           </table>
