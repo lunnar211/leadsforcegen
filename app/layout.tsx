@@ -5,6 +5,7 @@ import "./globals.css";
 import Nav from "@/components/Nav";
 import SiteBanner from "@/components/SiteBanner";
 import CookieConsent, { CookieChoicesButton } from "@/components/CookieConsent";
+import PosthogAnalytics from "@/components/PosthogAnalytics";
 
 // Typography per the LeadsForceGen design system (UI/UX Pro Max):
 // Plus Jakarta Sans — friendly, modern SaaS.
@@ -172,6 +173,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <div className="border-t border-border py-4 text-center text-xs text-muted">© 2026 LeadsForceGen. All rights reserved.</div>
         </footer>
         <CookieConsent />
+        <PosthogAnalytics />
       </body>
     </html>
   );

@@ -51,14 +51,14 @@ alter table admin_login_failures enable row level security;
 -- the code inserts (razorpay, stripe, manual, lemonsqueezy, paddle,
 -- binance); binance-pay.sql re-adds exactly this same set.
 alter table if exists payments drop constraint if exists payments_gateway_check;
-alter table if exists payments add constraint payments_gateway_check check (gateway in ('razorpay','stripe','manual','lemonsqueezy','paddle','binance'));
+alter table if exists payments add constraint payments_gateway_check check (gateway in ('razorpay','stripe','manual','lemonsqueezy','paddle','binance','dodo'));
 
 do $$
 begin
   if exists (select 1 from pg_constraint where conname = 'payments_gateway_check' and conrelid = 'public.payments'::regclass) then
     alter table payments drop constraint payments_gateway_check;
     alter table payments add constraint payments_gateway_check
-      check (gateway in ('razorpay','stripe','manual','lemonsqueezy','paddle','binance'));
+      check (gateway in ('razorpay','stripe','manual','lemonsqueezy','paddle','binance','dodo'));
   end if;
   if exists (select 1 from pg_constraint where conname = 'payments_status_check') then
     alter table payments drop constraint payments_status_check;
@@ -116,7 +116,7 @@ create table if not exists payments (
   id uuid primary key default gen_random_uuid(),
   user_id uuid references profiles(id) on delete set null,
   email text,
-  gateway text not null check (gateway in ('razorpay','stripe','manual','lemonsqueezy','paddle','binance')),
+  gateway text not null check (gateway in ('razorpay','stripe','manual','lemonsqueezy','paddle','binance','dodo')),
   gateway_payment_id text unique,
   gateway_order_id text unique,
   plan text not null default 'pro',

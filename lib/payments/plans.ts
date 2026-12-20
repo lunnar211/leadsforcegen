@@ -54,6 +54,7 @@ export function paddleApiBase(): string {
   return process.env.PADDLE_ENV === "sandbox" ? "https://sandbox-api.paddle.com" : "https://api.paddle.com";
 }
 
+// Dodo Payments (MoR #3): see lib/payments/dodo.ts (dodoConfigured).
 export type PlanId = keyof typeof PLANS;
 export type Gateway = "razorpay" | "stripe";
 

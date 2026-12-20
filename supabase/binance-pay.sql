@@ -30,4 +30,4 @@ end $$;
 
 alter table public.payments
   add constraint payments_gateway_check
-  check (gateway in ('razorpay', 'stripe', 'manual', 'lemonsqueezy', 'paddle', 'binance'));
+  check (gateway in ('razorpay', 'stripe', 'manual', 'lemonsqueezy', 'paddle', 'binance','dodo'));

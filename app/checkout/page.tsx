@@ -5,9 +5,9 @@ import ManualPayment from "@/components/ManualPayment";
 
 declare global { interface Window { Razorpay?: new (opts: Record<string, unknown>) => { open: () => void } } }
 
-type Methods = { lemon: boolean; paddle: boolean; binance: boolean; razorpay: boolean; stripe: boolean; manual: boolean; country: string | null };
+type Methods = { lemon: boolean; paddle: boolean; dodo: boolean; binance: boolean; razorpay: boolean; stripe: boolean; manual: boolean; country: string | null };
 type Region = "NP" | "INTL";
-type Gateway = "lemon" | "paddle" | "binance" | "razorpay" | "stripe";
+type Gateway = "lemon" | "paddle" | "dodo" | "binance" | "razorpay" | "stripe";
 
 // EU member states (ISO 3166-1 alpha-2), for the card-first bucket.
 const EU_COUNTRIES = new Set(["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE"]);
@@ -23,11 +23,11 @@ const EU_COUNTRIES = new Set(["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "F
 //   Anywhere else, and country null (no edge header) → Lemon/Paddle/
 //     Binance order (the INTL default).
 function gatewayOrder(country: string | null): Gateway[] {
-  if (country === "IN") return ["razorpay", "lemon", "paddle", "stripe", "binance"];
+  if (country === "IN") return ["razorpay", "lemon", "paddle", "dodo", "stripe", "binance"];
   if (country && (country === "US" || country === "GB" || country === "CA" || country === "AU" || EU_COUNTRIES.has(country))) {
-    return ["lemon", "paddle", "stripe", "binance", "razorpay"];
+    return ["lemon", "paddle", "dodo", "stripe", "binance", "razorpay"];
   }
-  return ["lemon", "paddle", "binance", "stripe", "razorpay"];
+  return ["lemon", "paddle", "dodo", "binance", "stripe", "razorpay"];
 }
 
 export default function Checkout() {
@@ -52,10 +52,10 @@ export default function Checkout() {
       try {
         const d = await fetch("/api/payments/methods").then((r) => r.json());
         if (!alive) return;
-        setMethods({ lemon: !!d.lemon, paddle: !!d.paddle, binance: !!d.binance, razorpay: !!d.razorpay, stripe: !!d.stripe, manual: !!d.manual, country: d.country || null });
+        setMethods({ lemon: !!d.lemon, paddle: !!d.paddle, dodo: !!d.dodo, binance: !!d.binance, razorpay: !!d.razorpay, stripe: !!d.stripe, manual: !!d.manual, country: d.country || null });
         setRegion(d.country === "NP" ? "NP" : "INTL");
       } catch {
-        if (alive) setMethods({ lemon: false, paddle: false, binance: false, razorpay: false, stripe: false, manual: false, country: null });
+        if (alive) setMethods({ lemon: false, paddle: false, dodo: false, binance: false, razorpay: false, stripe: false, manual: false, country: null });
       }
     })();
     return () => { alive = false; };
@@ -91,6 +91,23 @@ export default function Checkout() {
       const d = await res.json().catch(() => ({}));
       if (res.ok && d.data?.url) { window.location.href = d.data.url; return; }
       setMsg(res.status === 401 ? (d.error || "Sign in first, then try again.") : "Paddle checkout is not available right now. Please try again shortly.");
+    } catch { setMsg("Something went wrong starting checkout. Please try again."); }
+    finally { setBusy(false); }
+  }
+
+  async function payDodo() {
+    setBusy(true); setMsg("");
+    try {
+      const { supabase } = await import("@/lib/supabaseClient");
+      const { data } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
+      const token = data.session?.access_token;
+      const res = await fetch("/api/payments/dodo/checkout", {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok && d.data?.url) { window.location.href = d.data.url; return; }
+      setMsg(res.status === 401 ? (d.error || "Sign in first, then try again.") : "Dodo checkout is not available right now. Please try again shortly.");
     } catch { setMsg("Something went wrong starting checkout. Please try again."); }
     finally { setBusy(false); }
   }
@@ -176,6 +193,7 @@ export default function Checkout() {
   const gatewayActions: Record<Gateway, { label: string; action: () => void }> = {
     lemon: { label: "Pay worldwide — Card / PayPal / Apple Pay", action: payLemon },
     paddle: { label: "Pay with Paddle — cards worldwide", action: payPaddle },
+    dodo: { label: "Pay with Dodo — cards worldwide", action: payDodo },
     binance: { label: "Pay with Binance — 19 USDT (crypto)", action: payBinance },
     razorpay: { label: "Pay with Razorpay (India)", action: () => pay("razorpay") },
     stripe: { label: "Pay with Stripe", action: () => pay("stripe") },

@@ -8,11 +8,10 @@ import { useCallback, useEffect, useState } from "react";
 // - It stores the visitor's choice ("accepted" | "declined") in
 //   localStorage only, under CONSENT_KEY. It never writes a cookie
 //   itself (no document.cookie anywhere here), so NO tracking cookie
-//   is set before the visitor chooses — and no analytics or
-//   advertising tracking exists on this site to gate behind it
-//   (verified: no gtag/GTM/pixel/clarity-style script in the layout,
-//   components, or config; the site's cookies are only for sign-in
-//   and preferences).
+//   is set before the visitor chooses. The only analytics is the
+//   env-gated, consent-gated PostHog pageview counter
+//   (components/PosthogAnalytics.tsx) — it sends nothing until the
+//   visitor accepts, and declining never affects checkout.
 // - IMPORTANT — do NOT "fix" this into cookie-based gating:
 //   declining here must NEVER break checkout. The checkout page's
 //   country-based gateway display does not read cookies at all: it
@@ -60,6 +59,7 @@ export default function CookieConsent() {
       // visit is still better than trapping the visitor behind it.
     }
     setVisible(false);
+    window.dispatchEvent(new Event("lfg-cookie-choice"));
   }, []);
 
   if (!visible) return null;
@@ -74,8 +74,9 @@ export default function CookieConsent() {
       <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-6 sm:py-4">
         <p className="flex-1 text-sm leading-snug text-muted">
           <span className="font-bold text-fg">Cookies, your choice. </span>
-          We use cookies only to keep you signed in and remember preferences
-          like your theme. No analytics or ad tracking — change this anytime
+          We use cookies to keep you signed in and remember preferences
+          like your theme. If you accept, we also count page views
+          (no ad tracking, no session recording) — change this anytime
           from “Cookie choices” in the footer.
         </p>
         <div className="flex shrink-0 gap-2">

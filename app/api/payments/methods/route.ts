@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { binanceConfigured, gatewayConfigured, lemonConfigured, paddleConfigured } from "@/lib/payments/plans";
+import { dodoConfigured } from "@/lib/payments/dodo";
 
 // Which payment options are actually connected on the server. Returns
 // booleans ONLY — never key values — so the checkout page can show just
@@ -14,6 +15,7 @@ export async function GET(req: Request) {
   return Response.json({
     lemon: lemonConfigured(),
     paddle: paddleConfigured(),
+    dodo: dodoConfigured(),
     binance: binanceConfigured(),
     razorpay: gatewayConfigured("razorpay"),
     stripe: gatewayConfigured("stripe"),
