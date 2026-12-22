@@ -19,6 +19,12 @@ export type Lead = {
   socials?: string[];
   hours?: string;
   qualityFlags?: string[];
+  // Map coordinates from the public listing itself (OpenStreetMap /
+  // Overture Maps) — powers the dashboard map view. Absent when the
+  // source row carried none; never geocoded/guessed per lead.
+  lat?: number;
+  lon?: number;
+  distKm?: number;
 };
 
 export type Plan = "free" | "pro";

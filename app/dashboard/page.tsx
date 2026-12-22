@@ -7,6 +7,7 @@ import { supabase } from "@/lib/supabaseClient";
 import SupportCard from "@/components/SupportCard";
 import MfaCard from "@/components/MfaCard";
 import ProPanel from "@/components/ProPanel";
+import LeadsMap, { osmLeadUrl } from "@/components/LeadsMap";
 import areaData from "@/lib/data/areas.json";
 
 // Country first, then exact area: picking a country narrows the area
@@ -122,6 +123,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [filter, setFilter] = useState<"all" | "email" | "phone" | "website">("all");
+  const [resultView, setResultView] = useState<"both" | "map" | "list">("both");
   const [siteUrl, setSiteUrl] = useState("");
   const [scraping, setScraping] = useState(false);
   const [toast, setToast] = useState<Toast>(null);
@@ -302,11 +304,11 @@ export default function Dashboard() {
     } finally { clearTimeout(killer); setScraping(false); }
   }
 
-  const EXPORT_COLS = ["company", "industry", "location", "size", "website", "email", "phone", "address", "socials", "opening_hours", "score", "source_url", "description"] as const;
+  const EXPORT_COLS = ["company", "industry", "location", "size", "website", "email", "phone", "address", "socials", "opening_hours", "latitude", "longitude", "map_url", "score", "source_url", "description"] as const;
   const exportRows = () => leads.map(l => ({
     company: l.company, industry: l.industry, location: l.location, size: l.size, website: l.website,
     email: l.email || "", phone: l.phone || "", address: l.address || "", socials: (l.socials || []).join("; "),
-    opening_hours: l.hours || "", score: l.score,
+    opening_hours: l.hours || "", latitude: l.lat ?? "", longitude: l.lon ?? "", map_url: osmLeadUrl(l) || "", score: l.score,
     source_url: l.sourceUrl || "", description: l.description,
   }));
 
@@ -651,7 +653,18 @@ export default function Dashboard() {
                     </button>
                   ))}
                 </div>
-                {visibleLeads.length === 0 ? (
+                <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Result view">
+                  {([["both", "Map + list"], ["map", "Map only"], ["list", "List only"]] as const).map(([v, label]) => (
+                    <button
+                      key={v} type="button" onClick={() => setResultView(v)} aria-pressed={resultView === v}
+                      className={`${resultView === v ? "btn-primary" : "btn-ghost"} !min-h-[44px] text-sm`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {resultView !== "list" && <LeadsMap leads={visibleLeads} />}
+                {resultView === "map" ? null : visibleLeads.length === 0 ? (
                   <p className="card mt-3 p-5 text-center text-sm text-muted">
                     No leads in this view match that filter — try “All leads”.
                   </p>
@@ -697,6 +710,13 @@ export default function Dashboard() {
                       {l.sourceUrl && (
                         <p className="mt-2 text-xs text-muted">
                           Source: <a className="text-accent-text underline break-all" href={l.sourceUrl} target="_blank" rel="noreferrer">{l.sourceName || "public source"}</a>
+                        </p>
+                      )}
+                      {osmLeadUrl(l) && (
+                        <p className="mt-2 text-xs">
+                          <a className="inline-flex items-center gap-1.5 text-accent-text underline" href={osmLeadUrl(l)!} target="_blank" rel="noreferrer">
+                            <PinIcon className="h-3.5 w-3.5" /> View on map{l.distKm !== undefined ? ` · ${l.distKm} km away` : ""}
+                          </a>
                         </p>
                       )}
                       {l.qualityFlags && l.qualityFlags.length > 0 && (

@@ -89,6 +89,9 @@ export async function POST(req: Request) {
         address: l.address || "",
         source: l.sourceName || "LeadsForceGen",
         score: l.score,
+        lat: l.lat,
+        lon: l.lon,
+        distKm: l.distKm,
       }));
     return NextResponse.json({ ok: true, leads, source: "leadsforcegen" });
   } catch {

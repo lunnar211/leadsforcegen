@@ -994,7 +994,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
     const precisePairs = new Set((NICHE_TAGS[niche] || []).map(([k, v]) => `${k}=${v}`));
     const preciseKeys = new Set((NICHE_TAGS[niche] || []).filter(([, v]) => v === "*").map(([k]) => k));
 
-    type Candidate = { el: OsmElement; name: string; website?: string; phone?: string; email?: string; address?: string; hours?: string; precise: boolean; distKm: number; socialsSeed?: string[]; sourceUrl?: string; sourceName?: string; confidence?: number; osmDetails?: boolean };
+    type Candidate = { el: OsmElement; lat?: number; lon?: number; name: string; website?: string; phone?: string; email?: string; address?: string; hours?: string; precise: boolean; distKm: number; socialsSeed?: string[]; sourceUrl?: string; sourceName?: string; confidence?: number; osmDetails?: boolean };
     const candidates: Candidate[] = [];
     const seenDomains = new Set<string>();
     for (const el of elements) {
@@ -1043,6 +1043,8 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       const distKm = elLat !== undefined && elLon !== undefined ? haversineKm(geo.lat, geo.lon, elLat, elLon) : 999;
       candidates.push({
         el,
+        lat: elLat,
+        lon: elLon,
         name,
         website,
         phone: t["contact:phone"] || t.phone,
@@ -1079,6 +1081,8 @@ export async function searchEverywhere(niche: string, location: string, limit: n
         if (dom) seenDomains.add(dom);
         candidates.push({
           el: { id: 0, type: "place" },
+          lat: p.lat,
+          lon: p.lon,
           name: p.name,
           website: p.website || undefined,
           phone: p.phone || undefined,
@@ -1350,6 +1354,9 @@ export async function searchEverywhere(niche: string, location: string, limit: n
         hours: c.hours,
         sourceUrl: c.sourceUrl || `https://www.openstreetmap.org/${c.el.type}/${c.el.id}`,
         sourceName: c.sourceName || "OpenStreetMap",
+        lat: c.lat,
+        lon: c.lon,
+        distKm: c.distKm < 900 ? Math.round(c.distKm * 10) / 10 : undefined,
         qualityFlags: [
           ...(email ? [] : ["no-published-email"]),
           ...(phone ? [] : ["no-published-phone"]),
