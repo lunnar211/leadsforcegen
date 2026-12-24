@@ -2,6 +2,7 @@ import "server-only";
 import { DISPOSABLE_DOMAINS_1 } from "./disposable-domains-1";
 import { DISPOSABLE_DOMAINS_2 } from "./disposable-domains-2";
 import { DISPOSABLE_DOMAINS_3 } from "./disposable-domains-3";
+import { FAKE_EMAIL_DOMAINS, isFakeEmailDomain } from "./fakeDomains";
 
 // Merged from 3 chunk files: a single 193 KB list broke Vercel deploys
 // (deploy_vercel.py passes each file's base64 as ONE CLI argument,
@@ -18,6 +19,10 @@ const DISPOSABLE_DOMAINS: ReadonlySet<string> = new Set([
   "guerrillamailblock.com", "sharklasers.com", "grr.la", "pokemail.net",
   "spam4.me", "bccto.me", "getnada.com", "nada.email", "inboxkitten.com",
   "maildrop.cc", "harakirimail.com", "burnermail.io", "33mail.com",
+  // Fake/reserved domains (2026-12-24): test.com / testmail.com
+  // accounts reached the admin list because the snapshot never
+  // listed them. See lib/auth/fakeDomains.ts.
+  ...FAKE_EMAIL_DOMAINS,
 ]);
 
 /**
@@ -32,6 +37,7 @@ export function isDisposableEmail(email: string): boolean {
   if (at < 0) return false;
   const domain = email.slice(at + 1).trim().toLowerCase();
   if (!domain || !domain.includes(".")) return false;
+  if (isFakeEmailDomain(domain)) return true;
   // Walk up: sub.example.com -> example.com -> com (stop before bare TLD).
   const parts = domain.split(".");
   for (let i = 0; i < parts.length - 1; i++) {

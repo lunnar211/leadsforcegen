@@ -61,6 +61,24 @@ export async function getAuthUser(req: Request): Promise<User | null> {
     provider: (data.user.app_metadata?.provider as string) || null,
     disposable: data.user.email ? isDisposableEmail(data.user.email) : false,
   });
+  if (reason === "disposable") {
+    // Auto-ban (2026-12-24 owner rule): an existing account on a
+    // fake/temp domain (e.g. test.com, testmail.com — created
+    // before those domains were blocklisted) is banned the first
+    // time it touches the API, so it shows as banned in admin
+    // instead of lingering as a normal free user. Only flips
+    // is_active true -> false; real providers are never on the
+    // blocklist, so a real account can never hit this.
+    const admin = serviceClient();
+    if (admin) {
+      await admin
+        .from("profiles")
+        .update({ is_active: false })
+        .eq("id", data.user.id)
+        .eq("is_active", true);
+    }
+    return null;
+  }
   if (reason !== "ok") return null;
   // Banned/deactivated accounts get no API access (admin Ban must bite).
   const admin = serviceClient();
