@@ -143,3 +143,28 @@ export async function consumeQuota(userId: string, amount: number): Promise<bool
   }
   return data === true;
 }
+
+/** Record a completed search + its leads server-side (service role).
+ *  The dashboard used to insert these from the browser; RLS silently
+ *  rejected those inserts, so admin showed Searches=0/Leads=0 while
+ *  quota (daily_usage) worked. Best-effort: never fail a search. */
+export async function recordSearch(
+  userId: string,
+  industry: string,
+  location: string,
+  keywords: string,
+  leads: { company?: string; industry?: string; location?: string; size?: string; website?: string; description?: string; score?: number }[],
+): Promise<void> {
+  try {
+    const admin = serviceClient();
+    if (!admin) return;
+    await admin.from("searches").insert({ user_id: userId, industry, location, keywords, result_count: leads.length });
+    if (leads.length) {
+      await admin.from("leads").insert(leads.map((l) => ({
+        user_id: userId, company: l.company || null, industry: l.industry || industry,
+        location: l.location || location, size: l.size || null, website: l.website || null,
+        description: l.description || null, score: typeof l.score === "number" ? l.score : null,
+      })));
+    }
+  } catch { /* recording must never break search */ }
+}

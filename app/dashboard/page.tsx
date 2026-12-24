@@ -239,8 +239,7 @@ export default function Dashboard() {
         try {
           const { data: u } = await supabase.auth.getUser();
           if (u.user) {
-            await supabase.from("searches").insert({ user_id: u.user.id, industry, location, keywords: form.keywords, result_count: results.length });
-            await supabase.from("leads").insert(results.map(l => ({ user_id: u.user.id, company: l.company, industry: l.industry, location: l.location, size: l.size, website: l.website, description: l.description, score: l.score })));
+            // Search+leads recorded server-side in /api/ai/leads.
           }
         } catch {}
       }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdminMutation, requireAdminSession, serviceClient } from "@/lib/adminDb";
+import { computeAdminStats } from "@/lib/adminStats";
 
 // Owner-only admin data + user controls. Everything is served by this
 // server route (signed admin session + service role) because RLS gives
@@ -15,16 +16,15 @@ export async function GET() {
   if (!admin) return NextResponse.json({ ok: false, error: "Supabase is not configured." }, { status: 503 });
 
   const weekAgo = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
-  const [users, searches, leads, totalUsers, proUsers, bannedUsers, newUsers, activity, payments] = await Promise.all([
+  const [users, searches, leads, allProfiles, capturedPays, activeSubs, activity, payments] = await Promise.all([
     admin.from("profiles").select("id, email, plan, role, is_active, created_at").order("created_at", { ascending: false }).limit(200),
     admin.from("searches").select("*", { count: "exact", head: true }),
     admin.from("leads").select("*", { count: "exact", head: true }),
-    // Exact head counts: stats must not silently cap at the 200-row
-    // page above once the user base grows past it.
-    admin.from("profiles").select("*", { count: "exact", head: true }),
-    admin.from("profiles").select("*", { count: "exact", head: true }).eq("plan", "pro"),
-    admin.from("profiles").select("*", { count: "exact", head: true }).eq("is_active", false),
-    admin.from("profiles").select("*", { count: "exact", head: true }).gte("created_at", weekAgo),
+    // All profiles (minimal cols) so headline counts can exclude
+    // banned fake-domain probe accounts (see lib/adminStats).
+    admin.from("profiles").select("id, email, plan, role, is_active, created_at").limit(5000),
+    admin.from("payments").select("email").eq("status", "captured").limit(1000),
+    admin.from("subscriptions").select("user_id").eq("status", "active").limit(1000),
     admin.from("activity_log").select("message, created_at").order("created_at", { ascending: false }).limit(15),
     admin
       .from("payments")
@@ -40,12 +40,14 @@ export async function GET() {
     data: {
       users: rows,
       stats: {
-        users: totalUsers.count ?? rows.length,
+        ...computeAdminStats(
+          (allProfiles.data || []) as never[],
+          new Set((capturedPays.data || []).map((p) => String(p.email || "").toLowerCase())),
+          new Set((activeSubs.data || []).map((x) => String(x.user_id))),
+          weekAgo,
+        ),
         searches: searches.count || 0,
         leads: leads.count || 0,
-        pro: proUsers.count ?? rows.filter((u) => u.plan === "pro").length,
-        banned: bannedUsers.count || 0,
-        new7d: newUsers.count || 0,
         shownUsers: rows.length,
       },
       activity: (activity.data || []).map((a) => a.message as string),

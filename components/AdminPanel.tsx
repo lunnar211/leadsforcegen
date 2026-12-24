@@ -11,7 +11,7 @@ type UserRow = { id: string; email: string; plan: string; role: string; is_activ
 type PaymentRow = { id: string; email: string | null; gateway: string; amount: number; currency: string; status: string; created_at: string };
 type ActivityEvent = { type: string; at: string; summary: string };
 type MoneySummary = { captured: Record<string, number>; capturedCount: number; pendingCount: number } | null;
-type Stats = { users: number; searches: number; leads: number; pro: number; banned: number; new7d: number; shownUsers: number };
+type Stats = { users: number; searches: number; leads: number; pro: number; banned: number; new7d: number; shownUsers: number; fakeBanned?: number; proManual?: number; proPaid?: number };
 
 const TABS = [
   { id: "overview", label: "Overview", icon: "M3 12l9-9 9 9M5 10v10h5v-6h4v6h5V10" },
@@ -182,13 +182,13 @@ export default function AdminPanel() {
 
   const attention = [
     { label: "Pending payments to verify", value: pending, tab: "approvals" as TabId, hot: pending > 0 },
-    { label: "Banned users", value: stats.banned, tab: "users" as TabId, hot: false, filter: "banned" as UserFilter },
+    { label: `Banned users${stats.fakeBanned ? ` (+${stats.fakeBanned} fake probes excluded)` : ""}`, value: stats.banned, tab: "users" as TabId, hot: false, filter: "banned" as UserFilter },
     { label: "New users (7 days)", value: stats.new7d, tab: "users" as TabId, hot: false },
     { label: "Pro conversion", value: `${conversion}%`, tab: "payments" as TabId, hot: false },
   ];
 
   const cards = [
-    ["Total users", stats.users], ["Pro subscribers", stats.pro],
+    ["Total users (real)", stats.users], [`Pro (${stats.proPaid ?? stats.pro} paid · ${stats.proManual ?? 0} manual)`, stats.pro],
     ["Searches", stats.searches], ["Leads generated", stats.leads],
   ] as const;
 

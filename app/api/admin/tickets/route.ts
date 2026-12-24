@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdminMutation, requireAdminSession, serviceClient } from "@/lib/adminDb";
+import { isFakeAccount } from "@/lib/adminStats";
 
 // Owner-only support inbox: list tickets, set status, save a reply.
 // The reply is stored on the ticket and shown to the user in their
@@ -10,7 +11,16 @@ export async function GET() {
   if (!admin) return NextResponse.json({ ok: false, error: "Supabase is not configured." }, { status: 503 });
   const { data, error } = await admin.from("support_tickets").select("id, email, subject, message, status, admin_reply, created_at").order("created_at", { ascending: false }).limit(100);
   if (error) return NextResponse.json({ ok: true, data: { tickets: [], activated: false } });
-  return NextResponse.json({ ok: true, data: { tickets: data || [], activated: true } });
+  // Auto-close open tickets from fake/reserved domains (testmail
+  // probes incl. XSS-title tests) — never real users.
+  const rows = data || [];
+  const fakeOpen = rows.filter((t) => t.status === "open" && isFakeAccount(t.email as string));
+  if (fakeOpen.length) {
+    await admin.from("support_tickets").update({ status: "closed", updated_at: new Date().toISOString() })
+      .in("id", fakeOpen.map((t) => t.id));
+    for (const t of fakeOpen) t.status = "closed";
+  }
+  return NextResponse.json({ ok: true, data: { tickets: rows, activated: true, autoClosedFake: fakeOpen.length } });
 }
 
 export async function POST(req: Request) {

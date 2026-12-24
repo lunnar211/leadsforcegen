@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { type Lead } from "@/lib/types";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
-import { consumeQuota, getAuthUser, getUsage, quotaConfigured } from "@/lib/quota";
+import { consumeQuota, getAuthUser, getUsage, quotaConfigured, recordSearch } from "@/lib/quota";
 import { normalizeNiche, searchEverywhere, type EngineResult } from "@/lib/engine/search";
 import { geminiGenerate, generateAiLeads, groqGenerate } from "@/lib/engine/ai-providers";
 import { filterBlocked, getBlocklist } from "@/lib/engine/blocklist";
@@ -231,6 +231,7 @@ async function handlePost(req: Request) {
           { status: 429 },
         );
       }
+      await recordSearch(quotaUser.id, niche, where, String(body.keywords || ""), engine.leads);
       const usage = await getUsage(quotaUser.id);
       return NextResponse.json({ ok: true, leads: engine.leads, source: "search-everywhere", note, usage: { configured: true, ...usage } });
     }
@@ -299,6 +300,7 @@ async function handlePost(req: Request) {
   if (leads.length === 0) {
     // Honest empty result: no quota consumed, no demo data.
     if (quotaUser) {
+      await recordSearch(quotaUser.id, niche, where, String(body.keywords || ""), []);
       const usage = await getUsage(quotaUser.id);
       return NextResponse.json({ ok: true, leads: [], source, note, usage: { configured: true, ...usage } });
     }
@@ -315,6 +317,7 @@ async function handlePost(req: Request) {
         { status: 429 },
       );
     }
+    await recordSearch(quotaUser.id, niche, where, String(body.keywords || ""), leads);
     const usage = await getUsage(quotaUser.id);
     return NextResponse.json({ ok: true, leads, source, note, usage: { configured: true, ...usage } });
   }
