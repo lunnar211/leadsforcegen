@@ -18,6 +18,7 @@ import {
 
 export { normalizeNiche };
 import type { Lead } from "@/lib/types";
+import { corroborateLeads } from "@/lib/engine/quality";
 
 // Search Everywhere — phase 2 (public sources only, per policy):
 //   1. Geocode the location with Nominatim (proper User-Agent, A5 rules).
@@ -1435,7 +1436,7 @@ export async function searchEverywhere(niche: string, location: string, limit: n
         aiFiltered = v.dropped;
       }
     } catch { /* filter is best-effort; unfiltered results still serve */ }
-    return { leads, pagesRead, placesFound: candidates.length, aiFiltered, resolvedNiche, broadLocation, countryWide: countryWide || (broadLocation && leads.length > 0), nicheMapped };
+    return { leads: corroborateLeads(leads), pagesRead, placesFound: candidates.length, aiFiltered, resolvedNiche, broadLocation, countryWide: countryWide || (broadLocation && leads.length > 0), nicheMapped };
   } catch {
     return { ...empty, resolvedNiche, broadLocation, countryWide, nicheMapped };
   }

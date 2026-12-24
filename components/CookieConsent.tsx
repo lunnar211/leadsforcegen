@@ -74,8 +74,9 @@ export default function CookieConsent() {
       <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-6 sm:py-4">
         <p className="flex-1 text-sm leading-snug text-muted">
           <span className="font-bold text-fg">Cookies, your choice. </span>
-          We use cookies to keep you signed in and remember preferences
-          like your theme. If you accept, we also count page views
+          We use essential cookies to keep you signed in, remember preferences,
+          and stop bots/fake signups (your IP is used only for rate-limit
+          security, shown masked to admin). If you accept, we also count page views
           (no ad tracking, no session recording) — change this anytime
           from “Cookie choices” in the footer.
         </p>

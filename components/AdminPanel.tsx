@@ -6,6 +6,7 @@ import AdminHealth from "@/components/AdminHealth";
 import SupportInbox from "@/components/SupportInbox";
 import CouponsManager from "@/components/CouponsManager";
 import SiteSettings from "@/components/SiteSettings";
+import AdminSecurity from "@/components/AdminSecurity";
 
 type UserRow = { id: string; email: string; plan: string; role: string; is_active: boolean; created_at: string };
 type PaymentRow = { id: string; email: string | null; gateway: string; amount: number; currency: string; status: string; created_at: string };
@@ -22,6 +23,7 @@ const TABS = [
   { id: "coupons", label: "Coupons", icon: "M19 5L5 19M6.5 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" },
   { id: "settings", label: "Settings", icon: "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" },
   { id: "health", label: "System health", icon: "M22 12h-4l-3 9L9 3l-3 9H2" },
+  { id: "security", label: "Security & data", icon: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" },
   { id: "activity", label: "Activity", icon: "M12 8v4l3 3M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
@@ -240,7 +242,7 @@ export default function AdminPanel() {
               ) : null}
             </button>
           ))}
-          <p className="mt-2 hidden px-3.5 text-[11px] leading-relaxed text-muted lg:block">Keys 1–9 switch sections. Press / to search users.</p>
+          <p className="mt-2 hidden px-3.5 text-[11px] leading-relaxed text-muted lg:block">Keys 1–0 switch sections. Press / to search users.</p>
         </nav>
 
         <div key={tab} className="admin-enter min-w-0">
@@ -448,6 +450,7 @@ export default function AdminPanel() {
           {tab === "coupons" && <CouponsManager />}
           {tab === "settings" && <SiteSettings />}
           {tab === "health" && <AdminHealth />}
+          {tab === "security" && <AdminSecurity />}
           {tab === "activity" && (
             <section aria-label="Activity log" className="card p-5">
               <h3 className="font-semibold text-fg">Activity log</h3>

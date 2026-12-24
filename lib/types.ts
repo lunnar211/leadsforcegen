@@ -19,6 +19,7 @@ export type Lead = {
   socials?: string[];
   hours?: string;
   qualityFlags?: string[];
+  sources?: string[]; // public sources corroborating this business
   // Map coordinates from the public listing itself (OpenStreetMap /
   // Overture Maps) — powers the dashboard map view. Absent when the
   // source row carried none; never geocoded/guessed per lead.
