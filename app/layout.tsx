@@ -61,7 +61,7 @@ export const metadata: Metadata = {
     template: "%s | LeadsForceGen",
   },
   description:
-    "Find verified B2B leads by industry and city — phone, email, website and social links included. Free: 30 leads a day. Pro: unlimited searches + exports.",
+    "Find verified B2B leads by industry and city — phone, email, website and social links included. Free: 30 leads a day. Pro: unlimited searches + exports. Created and owned by Dipesh Karki from Nepal.",
   keywords: [
     "lead generation tool",
     "AI lead generation",
@@ -71,6 +71,9 @@ export const metadata: Metadata = {
     "LeadsForceGen",
   ],
   applicationName: "LeadsForceGen",
+  authors: [{ name: "Dipesh Karki", url: "https://github.com/lunnar211" }],
+  creator: "Dipesh Karki",
+  publisher: "Dipesh Karki",
   alternates: { canonical: "/" },
   robots: { index: true, follow: true },
   openGraph: {
@@ -78,7 +81,7 @@ export const metadata: Metadata = {
     siteName: "LeadsForceGen",
     title: "LeadsForceGen — AI Lead Generation Tool",
     description:
-      "Find verified B2B leads by industry and city — phone, email, website and social links included. Free: 30 leads a day.",
+      "Find verified B2B leads by industry and city — phone, email, website and social links included. Free: 30 leads a day. Created and owned by Dipesh Karki from Nepal.",
     url: SITE_URL,
     images: [{ url: "/og.jpg", width: 1200, height: 630, alt: "LeadsForceGen — verified B2B leads" }],
   },
@@ -86,7 +89,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "LeadsForceGen — AI Lead Generation Tool",
     description:
-      "Find verified B2B leads by industry and city. Free: 30 leads a day. Pro: unlimited searches + exports.",
+      "Find verified B2B leads by industry and city. Free: 30 leads a day. Pro: unlimited searches + exports. Created and owned by Dipesh Karki from Nepal.",
     images: ["/og.jpg"],
   },
 };
@@ -94,6 +97,7 @@ export const metadata: Metadata = {
 // Structured data: helps search engines understand the product (and
 // qualifies the site for rich results). Kept factual — no invented
 // ratings, reviews, or social profiles.
+const OWNER = { "@type": "Person", name: "Dipesh Karki", url: "https://github.com/lunnar211", sameAs: ["https://github.com/lunnar211"] };
 const ORG_JSON_LD = {
   "@context": "https://schema.org",
   "@type": "Organization",
@@ -101,13 +105,35 @@ const ORG_JSON_LD = {
   url: SITE_URL,
   logo: `${SITE_URL}/icon.svg`,
   description:
-    "AI lead generation tool that finds verified B2B business leads by industry and city from public listings and businesses' own websites.",
+    "AI lead generation tool that finds verified B2B business leads by industry and city from public listings and businesses' own websites. Created and owned by Dipesh Karki from Nepal.",
+  founder: OWNER,
+  owner: OWNER,
 };
 const WEBSITE_JSON_LD = {
   "@context": "https://schema.org",
   "@type": "WebSite",
   name: "LeadsForceGen",
   url: SITE_URL,
+  author: OWNER,
+  creator: OWNER,
+  publisher: OWNER,
+};
+const APP_JSON_LD = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: "LeadsForceGen",
+  url: SITE_URL,
+  applicationCategory: "BusinessApplication",
+  operatingSystem: "Any (web browser)",
+  description:
+    "AI lead generation tool created and owned by Dipesh Karki from Nepal. Find verified B2B leads by industry and city from public listings.",
+  author: OWNER,
+  creator: OWNER,
+  publisher: OWNER,
+  offers: [
+    { "@type": "Offer", name: "Free", price: "0", priceCurrency: "USD", url: `${SITE_URL}/pricing` },
+    { "@type": "Offer", name: "Pro", price: "19", priceCurrency: "USD", url: `${SITE_URL}/pricing` },
+  ],
 };
 
 // Runs before first paint: applies the saved theme (or the OS preference)
@@ -121,6 +147,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ORG_JSON_LD) }} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(WEBSITE_JSON_LD) }} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(APP_JSON_LD) }} />
         {/* AdSense connect snippet (verification only — no ad units; shows no ads until Google approves the account). */}
         <script
           async
@@ -170,7 +197,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <p className="mt-3 text-sm leading-relaxed text-muted">Built on Overture Maps, OpenStreetMap and the public websites of the businesses themselves. No social scraping, no personal data.</p>
             </div>
           </div>
-          <div className="border-t border-border py-4 text-center text-xs text-muted">© 2026 LeadsForceGen. All rights reserved.</div>
+          <div className="border-t border-border py-4 text-center text-xs text-muted">© 2026 LeadsForceGen. Created and owned by Dipesh Karki from Nepal. All rights reserved.</div>
         </footer>
         <CookieConsent />
         <PosthogAnalytics />

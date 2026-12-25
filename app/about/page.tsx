@@ -1,7 +1,14 @@
 import Link from "next/link";
 import Reveal from "@/components/Reveal";
 
-export const metadata = { title: "About" };
+export const metadata = {
+  title: "About",
+  description:
+    "About LeadsForceGen, the AI lead generation tool created and owned by Dipesh Karki from Nepal.",
+  authors: [{ name: "Dipesh Karki", url: "https://github.com/lunnar211" }],
+  creator: "Dipesh Karki",
+  publisher: "Dipesh Karki",
+};
 
 export default function About() {
   return (
@@ -34,6 +41,15 @@ export default function About() {
           Pro: $19 per month, with up to 500 leads per search, Excel and CSV
           export, and full AI outreach (fair-use up to 100,000 leads per day,
           marketed as “Unlimited*”).
+        </p>
+        <p>
+          <strong className="text-fg">Who built it.</strong> LeadsForceGen was
+          created and is owned by Dipesh Karki, a developer from Nepal. His
+          public work is on{" "}
+          <a className="font-semibold text-accent-text underline" href="https://github.com/lunnar211" target="_blank" rel="noopener noreferrer">
+            GitHub (@lunnar211)
+          </a>
+          .
         </p>
         <p>
           Read the <Link className="font-semibold text-accent-text underline" href="/privacy">Privacy Policy</Link> and{" "}
