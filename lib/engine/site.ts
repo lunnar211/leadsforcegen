@@ -2,6 +2,7 @@ import "server-only";
 import { safeFetch, assertSafeUrl } from "@/lib/safe-fetch";
 import { discoverContactPages, domainOf, extractContacts, extractJsonLd, extractSocials, preferRoleEmail, ROLE_EMAIL_LOCALS } from "@/lib/engine/search";
 import type { Lead } from "@/lib/types";
+import { leadScore } from "@/lib/engine/scoring";
 
 // One-click website extraction: the user pastes a business website and
 // gets back the contacts that business publishes on its OWN pages.
@@ -161,15 +162,16 @@ export async function leadFromWebsite(rawUrl: string): Promise<SiteLeadResult> {
     return { lead: null, reason: "The site loaded, but it publishes no readable email, phone, or business name on its public pages." };
   }
 
-  let score = 10; // real business with a live website
-  if (address) score += 20;
-  if (phone) score += 20;
-  if (email) score += 15;
-  score += 15; // website itself verified live (we just read it)
-  if (structured) score += 5;
-  if (socials.length) score += 5;
-  if (hours) score += 5;
-  score = Math.min(100, score);
+  const score = leadScore({
+    address: Boolean(address),
+    phone: Boolean(phone),
+    email: Boolean(email),
+    website: true, // verified live — we just read it
+    emailDomainMatch: Boolean(email && email.endsWith(`@${domain}`)),
+    structured: Boolean(structured),
+    socials: socials.length > 0,
+    hours: Boolean(hours),
+  });
 
   return {
     lead: {

@@ -37,19 +37,19 @@ const faqs: { q: string; a: React.ReactNode; text: string }[] = [
     q: "Which cities are covered?",
     a: (
       <>
-        Six cities are searchable in the live database today:{" "}
+        {liveCities.length} cities are searchable in the live database today:{" "}
         {liveCities.map((c, i) => (
           <span key={c.slug}>
             {i > 0 && (i === liveCities.length - 1 ? " and " : ", ")}
             <Link href={`/leads/${c.slug}/dentists`} className="font-semibold text-accent-text underline underline-offset-2">
-              {c.name} ({formatCount(c.dataset)}+ businesses)
+              {c.name} ({formatCount(c.dataset)}+ in measured dataset)
             </Link>
           </span>
         ))}
         . Other cities are rolling out, one dataset at a time. You can still search any country or city — places outside the stored database fall back to slower live sources.
       </>
     ),
-    text: `Six cities are searchable in the live database today: ${liveCities.map((c) => `${c.name} (${formatCount(c.dataset)}+ businesses)`).join(", ")}. Other cities are rolling out, one dataset at a time. You can still search any country or city — places outside the stored database fall back to slower live sources.`,
+    text: `${liveCities.length} cities are searchable in the live database today: ${liveCities.map((c) => `${c.name} (${formatCount(c.dataset)}+ in measured dataset)`).join(", ")}. Other cities are rolling out, one dataset at a time. You can still search any country or city — places outside the stored database fall back to slower live sources.`,
   },
   {
     q: "How much does it cost?",
@@ -63,8 +63,8 @@ const faqs: { q: string; a: React.ReactNode; text: string }[] = [
   },
   {
     q: "Can I search any country or industry?",
-    a: "Yes — the search form takes any industry in plain words and any country, city or neighbourhood. The six live cities above answer from the stored database; everywhere else the search uses live public sources, which can be slower or return fewer results.",
-    text: "Yes — the search form takes any industry in plain words and any country, city or neighbourhood. The six live cities answer from the stored database; everywhere else the search uses live public sources, which can be slower or return fewer results.",
+    a: `Yes — the search form takes any industry in plain words and any country, city or neighbourhood. The ${liveCities.length} live cities above answer from the stored database; everywhere else the search uses live public sources, which can be slower or return fewer results.`,
+    text: `Yes — the search form takes any industry in plain words and any country, city or neighbourhood. The ${liveCities.length} live cities answer from the stored database; everywhere else the search uses live public sources, which can be slower or return fewer results.`,
   },
   {
     q: "How do I export leads?",

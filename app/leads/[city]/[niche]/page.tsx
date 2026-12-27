@@ -60,7 +60,7 @@ async function PreviewTable({ city, niche }: { city: SeoCity; niche: SeoNiche })
         A first look: {niche.plural} in {city.name}
       </h2>
       <p className="mt-2 text-sm leading-relaxed text-muted">
-        Real businesses from the live database — a 10-row preview of the {formatCount(city.dataset)}+ in {city.name}.
+        Real businesses from the live database — a preview of {niche.plural.toLowerCase()} in {city.name}.
         Sign in free to see the full list and export it.
       </p>
       <div className="mt-4 overflow-x-auto">
@@ -127,7 +127,7 @@ export default async function SeoLeadPage({ params }: { params: Promise<Params> 
     {
       q: `How many ${niche.plural.toLowerCase()} are listed in ${city.name}?`,
       a: city.live
-        ? `Our ${city.name} dataset holds ${formatCount(city.dataset)}+ businesses, including ${niche.plural.toLowerCase()} across the city${nicheCount ? ` (${nicheCount} measured in our coverage check)` : ""}. Search filters the dataset to exactly the profession you want.`
+        ? `Our measured ${city.name} metro dataset (October 2026) covers ${formatCount(city.dataset)}+ businesses, including ${niche.plural.toLowerCase()} across the city${nicheCount ? ` (${nicheCount} measured in our coverage check)` : ""}. Live search returns the rows currently in the database, so coverage varies by niche.`
         : `Our ${city.name} dataset covers ${formatCount(city.dataset)} businesses across the metro area and is rolling out to live search. The search below filters it to ${niche.plural.toLowerCase()} as coverage lands.`,
     },
     {
@@ -184,8 +184,8 @@ export default async function SeoLeadPage({ params }: { params: Promise<Params> 
       <p className="mt-3 text-base leading-relaxed text-muted">
         {city.live ? (
           <>
-            Search {niche.plural.toLowerCase()} in {city.name} from our live database of{" "}
-            {formatCount(city.dataset)}+ businesses{nicheCount ? `, including ${nicheCount} ${niche.plural.toLowerCase()}` : ""}.
+            Search {niche.plural.toLowerCase()} in {city.name} from our live database.
+            Our measured metro dataset covers {formatCount(city.dataset)}+ businesses{nicheCount ? `, including ${nicheCount} ${niche.plural.toLowerCase()}` : ""} (October 2026); live coverage varies by niche.
             Every lead shows phone, email, website and social links the business itself publishes — scored and ready to verify.
           </>
         ) : (
@@ -206,7 +206,7 @@ export default async function SeoLeadPage({ params }: { params: Promise<Params> 
       <div className="mt-6 grid gap-4 sm:grid-cols-3">
         <div className="card p-5">
           <p className="text-2xl font-extrabold text-fg">{formatCount(city.dataset)}+</p>
-          <p className="mt-1 text-sm text-muted">Businesses in our {city.name} dataset</p>
+          <p className="mt-1 text-sm text-muted">Businesses in our measured {city.name} dataset (Oct 2026)</p>
         </div>
         <div className="card p-5">
           <p className="text-2xl font-extrabold text-fg">Phone · Email · Web</p>

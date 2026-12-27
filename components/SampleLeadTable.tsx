@@ -16,8 +16,8 @@ export default function SampleLeadTable({ tabs }: { tabs: SampleTab[] }) {
   // with verified-contact counts; ours are counted from the rows
   // actually shown, never invented).
   const shown = active.rows;
-  const phoneCount = shown.filter((r) => r.contactKind === "phone").length;
-  const emailCount = shown.filter((r) => r.contactKind === "email").length;
+  const phoneCount = shown.filter((r) => r.hasPhone).length;
+  const emailCount = shown.filter((r) => r.hasEmail).length;
   const websiteCount = shown.filter((r) => r.website).length;
   const avgScore = shown.length
     ? Math.round(shown.reduce((sum, r) => sum + r.score, 0) / shown.length)
@@ -56,8 +56,8 @@ export default function SampleLeadTable({ tabs }: { tabs: SampleTab[] }) {
 
       <p className="mt-3 flex flex-wrap gap-2 text-xs font-semibold text-muted" aria-label="Sample contact quality">
         <span className="rounded-full border border-border bg-card px-2.5 py-1">{shown.length} businesses</span>
-        <span className="rounded-full border border-border bg-card px-2.5 py-1">{phoneCount} shown with phone</span>
-        <span className="rounded-full border border-border bg-card px-2.5 py-1">{emailCount} shown with email</span>
+        <span className="rounded-full border border-border bg-card px-2.5 py-1">{phoneCount} with phone</span>
+        <span className="rounded-full border border-border bg-card px-2.5 py-1">{emailCount} with email</span>
         <span className="rounded-full border border-border bg-card px-2.5 py-1">{websiteCount} with website</span>
         <span className="rounded-full border border-border bg-card px-2.5 py-1">Average score {avgScore}</span>
       </p>
@@ -92,7 +92,7 @@ export default function SampleLeadTable({ tabs }: { tabs: SampleTab[] }) {
                   )}
                 </td>
                 <td className="py-3 pr-4">
-                  <span className="rounded-md bg-success-bg px-2 py-1 font-mono text-xs font-bold text-success">
+                  <span className={`rounded-md px-2 py-1 font-mono text-xs font-bold ${r.score >= 70 ? "bg-success-bg text-success" : r.score >= 40 ? "bg-warning-bg text-warning" : "bg-danger-bg text-danger"}`}>
                     {r.score}
                   </span>
                 </td>

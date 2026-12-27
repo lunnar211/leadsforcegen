@@ -13,7 +13,7 @@
 export type SeoCity = {
   slug: string;
   name: string;
-  dataset: number; // businesses in this city's dataset (metro box)
+  dataset: number; // measured businesses in this city's metro dataset (Oct 2026) — NOT a live places-table row count; do not sum these into a database total
   live: boolean; // searchable in the live `places` table today
 };
 
@@ -53,8 +53,7 @@ export const SEO_NICHES: SeoNiche[] = [
   { slug: "lawyers", plural: "Lawyers", singular: "lawyer", canonical: "lawyer" },
 ];
 
-// Covered cities get all 8 niches; pack cities get the 4 most-searched.
-// Total: 6*8 + 9*4 = 84 pages.
+// Live cities get all 8 niches; rolling-out cities get the 4 most-searched.
 export function seoPages(): { city: SeoCity; niche: SeoNiche }[] {
   const out: { city: SeoCity; niche: SeoNiche }[] = [];
   for (const city of SEO_CITIES) {

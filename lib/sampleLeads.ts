@@ -2,6 +2,7 @@ import "server-only";
 import { cacheLife } from "next/cache";
 import { queryPlaces, type PlaceRow } from "@/lib/engine/placesDb";
 import { dedupeByName, isPlausibleSampleRow } from "@/lib/sampleGuard";
+import { leadScore } from "@/lib/engine/scoring";
 
 // Guest-visible product proof (homepage sample table).
 //
@@ -23,6 +24,8 @@ export type SampleLeadRow = {
   meta: string;
   contact: string;
   contactKind: "phone" | "email" | "website";
+  hasPhone: boolean;
+  hasEmail: boolean;
   website: string;
   score: number;
   source: string;
@@ -60,16 +63,17 @@ function prettyCategory(category: string | null): string {
 // ("Score = published phone + email + website + source quality") is
 // exactly what is computed here.
 function scoreFromStored(p: PlaceRow): number {
-  let score = 10; // real business name from a public source
-  if (p.address) score += 20;
-  if (p.phone) score += 20;
-  if (p.website) score += 15;
-  if (p.email) score += 15;
-  if (p.email && p.website && p.email.toLowerCase().endsWith(`@${domainOf(p.website)}`)) score += 5;
-  if (p.socials?.length) score += 5;
-  if (p.confidence) score += Math.round(p.confidence * 5);
-  if (p.phone || p.email) score += 10;
-  return Math.min(100, score);
+  return leadScore({
+    address: Boolean(p.address),
+    phone: Boolean(p.phone),
+    email: Boolean(p.email),
+    website: Boolean(p.website),
+    emailDomainMatch: Boolean(
+      p.email && p.website && p.email.toLowerCase().endsWith(`@${domainOf(p.website)}`),
+    ),
+    socials: Boolean(p.socials?.length),
+    confidence: p.confidence ?? undefined,
+  });
 }
 
 function toRow(p: PlaceRow, city: string): SampleLeadRow {
@@ -88,6 +92,8 @@ function toRow(p: PlaceRow, city: string): SampleLeadRow {
     meta: `${prettyCategory(p.category)} · ${p.locality || city}`,
     contact: contact.text,
     contactKind: contact.kind,
+    hasPhone: Boolean(p.phone),
+    hasEmail: Boolean(p.email),
     website,
     score: scoreFromStored(p),
     source: website ? "business website · Overture Maps" : "Overture Maps",
@@ -102,8 +108,10 @@ const FALLBACK_DUBAI_DENTISTS: SampleLeadRow[] = [
     meta: "Dental Clinic · Dubai",
     contact: "+971 4 330 0441",
     contactKind: "phone",
+    hasPhone: true,
+    hasEmail: true,
     website: "",
-    score: 94,
+    score: 80,
     source: "Overture Maps",
   },
   {
@@ -111,8 +119,10 @@ const FALLBACK_DUBAI_DENTISTS: SampleLeadRow[] = [
     meta: "Dental Clinic · Dubai",
     contact: "info@samedayme.com",
     contactKind: "email",
+    hasPhone: true,
+    hasEmail: true,
     website: "",
-    score: 91,
+    score: 80,
     source: "business website · Overture Maps",
   },
   {
@@ -120,8 +130,10 @@ const FALLBACK_DUBAI_DENTISTS: SampleLeadRow[] = [
     meta: "Dental Clinic · Dubai",
     contact: "orisdentalcentre.com",
     contactKind: "website",
+    hasPhone: true,
+    hasEmail: false,
     website: "https://orisdentalcentre.com",
-    score: 88,
+    score: 55,
     source: "business website · Overture Maps",
   },
 ];
@@ -136,6 +148,8 @@ const CITY_CENTERS: Record<string, { lat: number; lon: number; name: string }> =
   seattle: { lat: 47.6062, lon: -122.3321, name: "Seattle" },
   dhaka: { lat: 23.8103, lon: 90.4125, name: "Dhaka" },
   karachi: { lat: 24.8607, lon: 67.0011, name: "Karachi" },
+  london: { lat: 51.5074, lon: -0.1278, name: "London" },
+  toronto: { lat: 43.6532, lon: -79.3832, name: "Toronto" },
 };
 
 // Preview rows for one SEO city x niche page: real businesses from the

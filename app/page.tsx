@@ -25,9 +25,11 @@ const ledgerEntries = [
   { n: "06", title: "Private by design", text: "Your searches, leads and payments are visible only to you — enforced in the database itself, audited and verified." },
 ];
 
+const liveCities = SEO_CITIES.filter((c) => c.live);
+
 const stats = [
-  ["1.1M+", "businesses in the database"],
-  ["87%+", "of leads publish a phone"],
+  [String(liveCities.length), "cities in the live database"],
+  ["Any", "country or industry search"],
   ["500", "leads per Pro search"],
   ["30", "free leads every day"],
 ];
@@ -37,8 +39,6 @@ const steps = [
   ["02", "Get real leads", "Real businesses with the contacts they publish, scored and source-linked."],
   ["03", "Reach out", "Export to Excel/CSV or generate AI outreach and start conversations."],
 ];
-
-const liveCities = SEO_CITIES.filter((c) => c.live);
 
 function Check() {
   return (
@@ -64,7 +64,7 @@ export default async function Home() {
         <section aria-label="Introduction">
           <div className="flex flex-wrap items-baseline justify-between gap-2 border-b-2 border-fg pb-3 font-mono text-xs font-semibold uppercase tracking-[0.18em] text-muted">
             <span className="text-accent-text">LeadsForceGen — the business directory for sales</span>
-            <span>1.1M+ businesses · Updated daily</span>
+            <span>{liveCities.length} live cities · Public business data</span>
           </div>
           <h1 className="mx-auto mt-8 max-w-3xl text-center font-display text-5xl font-bold leading-[1.05] tracking-[-0.01em] text-fg sm:text-6xl">
             Real businesses. <span className="underline decoration-accent decoration-[3px] underline-offset-8">Published contacts.</span> One search.
@@ -88,7 +88,7 @@ export default async function Home() {
               </div>
             ))}
           </dl>
-          <p className="mt-6 text-center text-xs text-muted">Database counts measured October 2026.</p>
+          <p className="mt-6 text-center text-xs text-muted">City dataset counts below were measured in October 2026; live coverage varies by niche.</p>
 
           <p className="mt-8 border-t border-border pt-5 text-center font-mono text-xs leading-relaxed text-muted">
             Built on public business data · Overture Maps · OpenStreetMap · each business&rsquo;s own website
@@ -101,8 +101,10 @@ export default async function Home() {
           <Eyebrow>Covered cities</Eyebrow>
           <h2 className="mt-3 font-display text-3xl font-bold tracking-tight text-fg">Searchable today, in the live database</h2>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
-            These six cities are in the stored database right now — every search here answers from real rows.
-            Other cities are rolling out, one dataset at a time.
+            These {liveCities.length} cities are searchable in the live database right now.
+            Counts are each city&rsquo;s measured metro-area dataset (October 2026), not a live row count.
+            Other cities are rolling out, one dataset at a time, and any other place can still be
+            searched from live public sources.
           </p>
           <div className="mt-8 overflow-x-auto">
             <table className="w-full min-w-[560px] border-collapse text-sm">
@@ -110,7 +112,7 @@ export default async function Home() {
               <thead>
                 <tr className="border-b-2 border-fg text-left font-mono text-xs uppercase tracking-[0.12em] text-muted">
                   <th scope="col" className="py-3 pr-4 font-semibold">City</th>
-                  <th scope="col" className="py-3 pr-4 font-semibold">Businesses in dataset</th>
+                  <th scope="col" className="py-3 pr-4 font-semibold">Businesses in measured dataset</th>
                   <th scope="col" className="py-3 font-semibold">Start here</th>
                 </tr>
               </thead>

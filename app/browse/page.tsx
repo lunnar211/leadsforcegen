@@ -76,7 +76,7 @@ export default function BrowsePage() {
             <h2 className="font-display text-xl font-bold text-fg">
               {city.name}
               <span className="ml-3 align-middle font-mono text-xs font-semibold uppercase tracking-[0.12em] text-muted">
-                {formatCount(city.dataset)}+ businesses in dataset
+                {formatCount(city.dataset)}+ businesses in measured dataset (Oct 2026)
               </span>
             </h2>
             <p className="mt-1 text-sm leading-relaxed text-muted">

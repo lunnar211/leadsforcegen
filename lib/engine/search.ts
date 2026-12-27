@@ -19,6 +19,7 @@ import {
 export { normalizeNiche };
 import type { Lead } from "@/lib/types";
 import { corroborateLeads } from "@/lib/engine/quality";
+import { leadScore } from "@/lib/engine/scoring";
 
 // Search Everywhere — phase 2 (public sources only, per policy):
 //   1. Geocode the location with Nominatim (proper User-Agent, A5 rules).
@@ -1325,20 +1326,22 @@ export async function searchEverywhere(niche: string, location: string, limit: n
       const socials = [...new Set([...(c.socialsSeed || []), ...e.socials])];
       // Confidence (subset of the spec formula, honestly applied).
       // The MX bonus (+5) is applied in the parallel phase below.
-      let score = 10; // real business name from a public source
-      if (e.address) score += 20;
-      if (phone) score += 20;
-      if (c.website && websiteAlive) score += 15;
-      if (email) score += 15;
-      if (email && c.website && email.endsWith(`@${domainOf(c.website)}`)) score += 5;
-      if (e.structured) score += 5; // contact came from the business's own structured data
-      if (socials.length) score += 5; // business publishes its social profiles
-      if (c.confidence) score += Math.round(c.confidence * 5); // listing-source confidence (stored listings)
-      if (c.precise) score += 10; // canonical OSM tag match (amenity=dentist etc.)
-      if (c.distKm <= 1) score += 8; else if (c.distKm <= 5) score += 5; else if (c.distKm <= 15) score += 2;
-      if (c.hours) score += 5;
-      if (c.phone || c.email) score += 10; // source-provided contact
-      score = Math.min(100, score);
+      // Unified formula (lib/engine/scoring.ts): weights sum to 100,
+      // no double-counted contacts, no-email leads cap at 70. The MX
+      // bonus (+5) is applied in the parallel phase below.
+      const score = leadScore({
+        address: Boolean(e.address),
+        phone: Boolean(phone),
+        email: Boolean(email),
+        website: Boolean(c.website && websiteAlive),
+        emailDomainMatch: Boolean(email && c.website && email.endsWith(`@${domainOf(c.website)}`)),
+        structured: Boolean(e.structured),
+        socials: socials.length > 0,
+        confidence: c.confidence,
+        precise: Boolean(c.precise),
+        distKm: c.distKm < 900 ? c.distKm : undefined,
+        hours: Boolean(c.hours),
+      });
 
       leads.push({
         company: c.name,
