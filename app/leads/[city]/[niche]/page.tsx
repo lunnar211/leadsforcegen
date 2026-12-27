@@ -13,7 +13,7 @@ import {
   type SeoCity,
   type SeoNiche,
 } from "@/lib/seo-pages";
-import { getPreviewLeads, type SampleLeadRow } from "@/lib/sampleLeads";
+import { getPreviewLeadsV2, type SampleLeadRow } from "@/lib/sampleLeads";
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://leadsforcegen.vercel.app";
 
@@ -52,7 +52,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
 // database has no rows for this city/niche.
 async function PreviewTable({ city, niche }: { city: SeoCity; niche: SeoNiche }) {
   await connection();
-  const preview: SampleLeadRow[] = await getPreviewLeads(city.slug, niche.canonical, 10);
+  const preview: SampleLeadRow[] = await getPreviewLeadsV2(city.slug, niche.canonical, 10);
   if (preview.length === 0) return null;
   return (
     <section aria-label={`Sample ${niche.plural.toLowerCase()} in ${city.name}`} className="mt-8">

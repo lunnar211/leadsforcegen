@@ -156,7 +156,10 @@ const CITY_CENTERS: Record<string, { lat: number; lon: number; name: string }> =
 // stored `places` table, same scoring as the homepage sample. Fails open
 // to [] — the page simply shows no preview table, never invented rows.
 // Cached for a day, same as getSampleLeads.
-export async function getPreviewLeads(
+// Renamed 27 Dec 2026: London/Toronto centres were added after their
+// empty previews had been cached for a day; a new function identity
+// busts that stale empty cache entry.
+export async function getPreviewLeadsV2(
   citySlug: string,
   nicheCanonical: string,
   limit = 10,
