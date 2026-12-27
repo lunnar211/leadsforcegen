@@ -21,7 +21,7 @@ test("score reaches 100 only with every signal incl. email", () => {
 
 test("live-city copy derives from data, no stale six/1.1M claims", () => {
   const live = SEO_CITIES.filter((c) => c.live);
-  assert.equal(live.length, 8);
+  assert.equal(live.length, 6);
   for (const f of ["app/page.tsx", "app/faq/page.tsx", "app/dashboard/page.tsx"]) {
     const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
     assert.doesNotMatch(src, /six cities|six live|1\.1M/i, f);

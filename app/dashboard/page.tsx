@@ -67,7 +67,7 @@ type Toast = { kind: "success" | "error"; text: string } | null;
 // check runs either — the page shows a loading card until auth is known).
 function GuestOverview() {
   const points = [
-    "8 live cities — Dubai, Kathmandu, New York, Seattle, London, Toronto, Dhaka, Karachi; any other place is searched from live public sources",
+    "6 live cities — Dubai, Kathmandu, New York, Seattle, Dhaka, Karachi; any other place is searched from live public sources",
     "Phone, email, website and social links for every lead, each with its source",
     "Free plan: 30 leads every day · Pro: unlimited* searches + Excel export",
   ];
