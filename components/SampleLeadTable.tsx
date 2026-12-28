@@ -83,13 +83,14 @@ export default function SampleLeadTable({ tabs }: { tabs: SampleTab[] }) {
                   <span className="mt-0.5 block text-xs text-muted">{r.meta}</span>
                 </td>
                 <td className="py-3 pr-4 font-mono text-[13px] text-fg break-words">
-                  {r.website && r.contactKind !== "website" ? (
-                    <a href={r.website} target="_blank" rel="noreferrer" className="text-accent-text underline underline-offset-2">
-                      {r.contact}
+                  {r.phone ? <span className="block">{r.phone}</span> : null}
+                  {r.email ? <span className="block">{r.email}</span> : null}
+                  {r.website ? (
+                    <a href={r.website} target="_blank" rel="noreferrer" className="block text-accent-text underline underline-offset-2">
+                      {r.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}
                     </a>
-                  ) : (
-                    r.contact
-                  )}
+                  ) : null}
+                  {!r.phone && !r.email && !r.website ? r.contact : null}
                 </td>
                 <td className="py-3 pr-4">
                   <span className={`rounded-md px-2 py-1 font-mono text-xs font-bold ${r.score >= 70 ? "bg-success-bg text-success" : r.score >= 40 ? "bg-warning-bg text-warning" : "bg-danger-bg text-danger"}`}>

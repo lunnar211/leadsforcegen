@@ -32,3 +32,16 @@ test("live-city copy derives from data, no stale six/1.1M claims", () => {
   assert.ok(home.includes("liveCities.length"));
   assert.ok(home.includes("measured metro-area dataset"));
 });
+
+test("sample/preview rows show phone AND email, caches busted (28 Dec)", () => {
+  const lib = readFileSync(new URL("../lib/sampleLeads.ts", import.meta.url), "utf8");
+  assert.ok(lib.includes("phone: p.phone"), "row carries published phone");
+  assert.ok(lib.includes("email: p.email"), "row carries published email");
+  assert.ok(lib.includes("getPreviewLeadsV3"), "preview cache identity bumped");
+  assert.ok(lib.includes("getSampleLeadsV2"), "sample cache identity bumped");
+  for (const f of ["components/SampleLeadTable.tsx", "app/leads/[city]/[niche]/page.tsx"]) {
+    const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+    assert.ok(src.includes("r.phone"), `${f} renders phone`);
+    assert.ok(src.includes("r.email"), `${f} renders email`);
+  }
+});

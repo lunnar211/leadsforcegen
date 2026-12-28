@@ -24,6 +24,11 @@ export type SampleLeadRow = {
   meta: string;
   contact: string;
   contactKind: "phone" | "email" | "website";
+  // Published phone/email shown separately (28 Dec 2026 health check:
+  // rows counted "6 with email" but only the phone was rendered, so
+  // visitors saw a score-100 lead with no email anywhere).
+  phone: string;
+  email: string;
   hasPhone: boolean;
   hasEmail: boolean;
   website: string;
@@ -92,6 +97,8 @@ function toRow(p: PlaceRow, city: string): SampleLeadRow {
     meta: `${prettyCategory(p.category)} · ${p.locality || city}`,
     contact: contact.text,
     contactKind: contact.kind,
+    phone: p.phone || "",
+    email: p.email || "",
     hasPhone: Boolean(p.phone),
     hasEmail: Boolean(p.email),
     website,
@@ -108,6 +115,8 @@ const FALLBACK_DUBAI_DENTISTS: SampleLeadRow[] = [
     meta: "Dental Clinic · Dubai",
     contact: "+971 4 330 0441",
     contactKind: "phone",
+    phone: "+971 4 330 0441",
+    email: "",
     hasPhone: true,
     hasEmail: true,
     website: "",
@@ -119,6 +128,8 @@ const FALLBACK_DUBAI_DENTISTS: SampleLeadRow[] = [
     meta: "Dental Clinic · Dubai",
     contact: "info@samedayme.com",
     contactKind: "email",
+    phone: "",
+    email: "info@samedayme.com",
     hasPhone: true,
     hasEmail: true,
     website: "",
@@ -130,6 +141,8 @@ const FALLBACK_DUBAI_DENTISTS: SampleLeadRow[] = [
     meta: "Dental Clinic · Dubai",
     contact: "orisdentalcentre.com",
     contactKind: "website",
+    phone: "",
+    email: "",
     hasPhone: true,
     hasEmail: false,
     website: "https://orisdentalcentre.com",
@@ -158,8 +171,10 @@ const CITY_CENTERS: Record<string, { lat: number; lon: number; name: string }> =
 // Cached for a day, same as getSampleLeads.
 // Renamed 27 Dec 2026: London/Toronto centres were added after their
 // empty previews had been cached for a day; a new function identity
-// busts that stale empty cache entry.
-export async function getPreviewLeadsV2(
+// busts that stale empty cache entry. Renamed again 28 Dec 2026 (V3):
+// the day-long cache still held pre-scoring-fix rows (score 100 with
+// no email shown) and rows without the new phone/email fields.
+export async function getPreviewLeadsV3(
   citySlug: string,
   nicheCanonical: string,
   limit = 10,
@@ -189,7 +204,9 @@ export async function getPreviewLeadsV2(
   }
 }
 
-export async function getSampleLeads(): Promise<SampleTab[]> {
+// V2 suffix 28 Dec 2026: bust the day-long cache holding rows without
+// the separate phone/email fields (see getPreviewLeadsV3 note).
+export async function getSampleLeadsV2(): Promise<SampleTab[]> {
   "use cache";
   cacheLife("days");
 

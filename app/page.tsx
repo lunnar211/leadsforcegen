@@ -3,7 +3,7 @@ import Reveal from "@/components/Reveal";
 import { MotionLink } from "@/components/motion/MotionLink";
 import AdSense from "@/components/AdSense";
 import SampleLeadTable from "@/components/SampleLeadTable";
-import { getSampleLeads } from "@/lib/sampleLeads";
+import { getSampleLeadsV2 } from "@/lib/sampleLeads";
 import { SEO_CITIES, formatCount } from "@/lib/seo-pages";
 
 // Landing page v3 (2026-11-18) — the directory, not a SaaS template:
@@ -56,7 +56,7 @@ function Eyebrow({ children }: { children: string }) {
 }
 
 export default async function Home() {
-  const sampleTabs = await getSampleLeads();
+  const sampleTabs = await getSampleLeadsV2();
   return (
     <div>
       <div className="mx-auto w-full max-w-[1200px] px-4 pb-16 pt-10 sm:pt-14">

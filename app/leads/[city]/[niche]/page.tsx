@@ -13,7 +13,7 @@ import {
   type SeoCity,
   type SeoNiche,
 } from "@/lib/seo-pages";
-import { getPreviewLeadsV2, type SampleLeadRow } from "@/lib/sampleLeads";
+import { getPreviewLeadsV3, type SampleLeadRow } from "@/lib/sampleLeads";
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://leadsforcegen.vercel.app";
 
@@ -52,7 +52,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
 // database has no rows for this city/niche.
 async function PreviewTable({ city, niche }: { city: SeoCity; niche: SeoNiche }) {
   await connection();
-  const preview: SampleLeadRow[] = await getPreviewLeadsV2(city.slug, niche.canonical, 10);
+  const preview: SampleLeadRow[] = await getPreviewLeadsV3(city.slug, niche.canonical, 10);
   if (preview.length === 0) return null;
   return (
     <section aria-label={`Sample ${niche.plural.toLowerCase()} in ${city.name}`} className="mt-8">
@@ -83,14 +83,15 @@ async function PreviewTable({ city, niche }: { city: SeoCity; niche: SeoNiche })
                   <span className="block font-semibold text-fg">{r.name}</span>
                   <span className="block text-xs text-muted">{r.meta}</span>
                 </td>
-                <td className="py-3 pr-4">
+                <td className="py-3 pr-4 font-mono text-[13px] text-fg break-words">
+                  {r.phone ? <span className="block">{r.phone}</span> : null}
+                  {r.email ? <span className="block">{r.email}</span> : null}
                   {r.website ? (
-                    <a href={r.website} target="_blank" rel="noopener noreferrer" className="font-mono text-[13px] text-accent-text underline underline-offset-2">
-                      {r.contact}
+                    <a href={r.website} target="_blank" rel="noopener noreferrer" className="block text-accent-text underline underline-offset-2">
+                      {r.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}
                     </a>
-                  ) : (
-                    <span className="font-mono text-[13px] text-fg">{r.contact}</span>
-                  )}
+                  ) : null}
+                  {!r.phone && !r.email && !r.website ? r.contact : null}
                 </td>
                 <td className="py-3 pr-4 font-mono text-[13px] font-bold text-fg">{r.score}</td>
                 <td className="py-3 text-xs leading-relaxed text-muted">{r.source}</td>
