@@ -23,9 +23,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
       changeFrequency: "monthly" as const,
       priority: 0.7,
     })),
-    { url: `${SITE_URL}/login`, lastModified: now, changeFrequency: "monthly", priority: 0.5 },
-    { url: `${SITE_URL}/signup`, lastModified: now, changeFrequency: "monthly", priority: 0.7 },
-    { url: `${SITE_URL}/dashboard`, lastModified: now, changeFrequency: "weekly", priority: 0.6 },
     // Programmatic SEO pages: one genuine page per city x profession.
     ...seoPages().map(({ city, niche }) => ({
       url: `${SITE_URL}/leads/${city.slug}/${niche.slug}`,
